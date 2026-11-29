@@ -353,6 +353,34 @@ class _NodePickerSheetState extends State<NodePickerSheet> {
                   overflow: TextOverflow.ellipsis,
                   style: DzText.caption.copyWith(fontSize: 11)),
             ),
+            // v1.6.3：当前运营商标识条（智能选线按哪个网在排）
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 2, 18, 2),
+              child: Row(
+                children: [
+                  Icon(
+                    _carrier == null
+                        ? Icons.sim_card_outlined
+                        : Icons.sim_card_rounded,
+                    size: 15,
+                    color: _carrier == null
+                        ? AppColors.textTertiary
+                        : AppColors.gold,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _carrier == null
+                          ? '当前运营商：未识别 · 已按综合带宽排序'
+                          : '当前运营商：$_carrier · 已优先本网实测快线',
+                      style: DzText.caption.copyWith(fontSize: 11.5),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
             // v1.5.8：线路筛选/排序工具条（横向滚动）
             SizedBox(
               height: 36,

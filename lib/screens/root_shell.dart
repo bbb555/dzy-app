@@ -91,6 +91,8 @@ class _RootShellState extends State<RootShell>
     sinceNetworkChange: () => _probeSupported
         ? V2rayService().sinceNetworkChange()
         : Future.value(null),
+    // v1.6.4：出网延迟持续 ≥1200ms 视为线路劣化，自动切换更快线路
+    slowLatencyMs: 1200,
   );
   final FailoverBudget _failoverBudget = FailoverBudget();
   bool _supervising = false;

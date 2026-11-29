@@ -254,6 +254,50 @@ void main() {
       expect(v, [HealthVerdict.unhealthy]);
     });
 
+    test('v1.6.4: sustained slow latency (> threshold) → unhealthy, no failover when offline',
+        () async {
+      // 出网探测「通」但延迟 1500ms（≥ 阈值 1200），本机网络正常
+      final slow = ProbeResult(ok: true, status: 204, ms: 1500);
+      final v = <HealthVerdict>[];
+      final m = HealthMonitor(
+        probeEgress: () async => slow,
+        probeLocal: () async => ok,
+        onVerdict: v.add,
+        recheckDelay: Duration.zero,
+        slowLatencyMs: 1200,
+      );
+      expect(await m.check(), HealthVerdict.unhealthy);
+      expect(v, [HealthVerdict.unhealthy]);
+    });
+
+    test('v1.6.4: latency below threshold is healthy even if high (no false failover)',
+        () async {
+      final slowish = ProbeResult(ok: true, status: 204, ms: 800); // 慢但未达阈值
+      final v = <HealthVerdict>[];
+      final m = HealthMonitor(
+        probeEgress: () async => slowish,
+        probeLocal: () async => ok,
+        onVerdict: v.add,
+        recheckDelay: Duration.zero,
+        slowLatencyMs: 1200,
+      );
+      expect(await m.check(), HealthVerdict.healthy);
+      expect(v, [HealthVerdict.healthy]);
+    });
+
+    test('v1.6.4: slowLatencyMs 默认 0 时关停劣化判定（兼容旧行为）', () async {
+      final slowbig = ProbeResult(ok: true, status: 204, ms: 3000);
+      final v = <HealthVerdict>[];
+      final m = HealthMonitor(
+        probeEgress: () async => slowbig,
+        probeLocal: () async => ok,
+        onVerdict: v.add,
+        recheckDelay: Duration.zero,
+      );
+      expect(await m.check(), HealthVerdict.healthy);
+      expect(v, [HealthVerdict.healthy]);
+    });
+
     test('failures but phone offline → offline (no failover)', () async {
       final v = <HealthVerdict>[];
       expect(await mk([false], false, v).check(), HealthVerdict.offline);
@@ -345,7 +389,7 @@ void main() {
       final p = EgressProbe(
         viaProxy: (u, t) async {
           urls.add(u);
-          return u.contains('google') ? const ProbeResult(ok: true, status: 204) : bad;
+          return u.contains('gstatic') ? const ProbeResult(ok: true, status: 204) : bad;
         },
         direct: (u, t) async => bad,
       );

@@ -21,7 +21,7 @@ void main() {
   final b = _n('B 联通实测150M', 62);
   final c = _n('C 移动实测300M', 61);
 
-  group('carrier = null（必须与 1.6.2 完全一致）', () {
+  group('carrier = null（v1.6.4 起同样按主带宽优先）', () {
     test('按主带宽排：A(186) > B(150) > C(300)? → 实际 A(186) 与 B/C 同档比带宽', () {
       final out = LatencyTestService.sortByLatency([b, a, c]);
       // 三者同在 60~62ms 一档；带宽 A=186 B=150 C=300 → C 最高，其次 A，再次 B
@@ -76,12 +76,19 @@ void main() {
       expect(_names(out), ['X 电信实测186M', 'Y 联通实测150M']);
     });
 
-    test('延迟仍然主导：200ms 的大带宽不越过 30ms 的节点（不饿死低带宽线路）', () {
+    test('v1.6.4 带宽优先：200ms 的 400M 胜过 30ms 的 8M（先选跑得动的）', () {
       final slowFast = _n('P 电信实测400M', 200);
       final fastSlow = _n('Q 电信实测8M', 30);
       final out =
           LatencyTestService.sortByLatency([slowFast, fastSlow], carrier: '电信');
-      expect(out.first.name, fastSlow.name);
+      expect(out.first.name, slowFast.name);
+    });
+
+    test('同带宽内仍按延迟升序（带宽相同才比延迟）', () {
+      final fast = _n('R 电信实测180M', 90);
+      final slow = _n('S 电信实测180M', 220);
+      final out = LatencyTestService.sortByLatency([slow, fast], carrier: '电信');
+      expect(out.first.name, fast.name); // 同为正常带宽档、带宽值相同 → 延迟小者优先
     });
 
     test('识别出来的 carrier 没有对应键（如「其他」无数据）→ 全按延迟排队', () {
@@ -106,6 +113,99 @@ void main() {
       final out = LatencyTestService.sortByLatency([fast, slow],
           videoFirst: true, carrier: '电信');
       expect(out.first.name, slow.name);
+    });
+  });
+
+  group('LatencyCache 抖动（v1.6.8 稳定性数据源）', () {
+    setUp(LatencyCache.instance.debugClear);
+    tearDown(LatencyCache.instance.debugClear);
+
+    test('put 多轮保留历史，jitterOf = max-min', () {
+      final x = _n('J1 电信实测100M', 80);
+      LatencyCache.instance.put(x, 80);
+      LatencyCache.instance.put(x, 84);
+      LatencyCache.instance.put(x, 82);
+      expect(LatencyCache.instance.get(x), 82); // 最近一次
+      expect(LatencyCache.instance.jitterOf(x), 4); // 84-80
+    });
+
+    test('不足 2 轮 → jitterOf null（单轮快照不算稳定证据）', () {
+      final x = _n('J2 电信实测100M', 80);
+      LatencyCache.instance.put(x, 80);
+      expect(LatencyCache.instance.jitterOf(x), isNull);
+    });
+
+    test('测不通（-1）不参与抖动计算', () {
+      final x = _n('J3 电信实测100M', 80);
+      LatencyCache.instance.put(x, 80);
+      LatencyCache.instance.put(x, -1); // 一轮测不通
+      LatencyCache.instance.put(x, 90);
+      // oks = [80, 90]，-1 被排除
+      expect(LatencyCache.instance.get(x), 90);
+      expect(LatencyCache.instance.jitterOf(x), 10);
+    });
+
+    test('不同端点互相隔离，地址大小写/端口不同不串', () {
+      final x = _n('J4 电信实测100M', 80);
+      final y = ServerNode(
+          name: 'J5 电信实测100M',
+          address: 'H-J4',
+          port: 8443,
+          protocol: 'vless',
+          uuid: 'u',
+          latency: 90);
+      LatencyCache.instance.put(x, 80);
+      LatencyCache.instance.put(y, 90);
+      LatencyCache.instance.put(y, 92);
+      expect(LatencyCache.instance.jitterOf(x), isNull); // x 只有 1 轮
+      expect(LatencyCache.instance.jitterOf(y), 2); // 92-90
+    });
+  });
+
+  group('稳定性分档（v1.6.8：同带宽同延迟档内抖动小者优先）', () {
+    setUp(LatencyCache.instance.debugClear);
+    tearDown(LatencyCache.instance.debugClear);
+
+    test('同带宽同延迟档：抖动小(2ms) 排在 抖动大(220ms) 之前', () {
+      // 同 100M、延迟 80 vs 85 落在同一 30ms 档 → 稳定性决定先后
+      final stable = _n('S1 电信实测100M', 80);
+      final jittery = _n('S2 电信实测100M', 85);
+      LatencyCache.instance.put(stable, 80);
+      LatencyCache.instance.put(stable, 82);
+      LatencyCache.instance.put(stable, 81); // jitter 2
+      LatencyCache.instance.put(jittery, 85);
+      LatencyCache.instance.put(jittery, 300);
+      LatencyCache.instance.put(jittery, 82); // jitter 218
+      final out =
+          LatencyTestService.sortByLatency([jittery, stable], carrier: '电信');
+      expect(_names(out), ['S1 电信实测100M', 'S2 电信实测100M']);
+    });
+
+    test('无历史（未知稳定性）排在已有稳定证据之后，但不影响其相互顺序', () {
+      final known = _n('S3 电信实测100M', 80);
+      final unknown1 = _n('S4 电信实测100M', 85);
+      final unknown2 = _n('S5 电信实测100M', 84);
+      LatencyCache.instance.put(known, 80);
+      LatencyCache.instance.put(known, 81); // jitter 1
+      // unknown 无历史：jitter 未知 = 中性，按延迟排（84 在 85 前）
+      final out = LatencyTestService.sortByLatency(
+          [unknown1, known, unknown2],
+          carrier: '电信');
+      expect(_names(out), ['S3 电信实测100M', 'S5 电信实测100M', 'S4 电信实测100M']);
+    });
+
+    test('稳定性只在同带宽同延迟档内生效：延迟跨档不因抖动倒挂', () {
+      final stableSlow = _n('S6 电信实测100M', 120); // 4 档
+      final jitteryFast = _n('S7 电信实测100M', 85); // 2 档
+      // jitteryFast 抖动大，但延迟档低一大截 → 仍应排前
+      LatencyCache.instance.put(stableSlow, 120);
+      LatencyCache.instance.put(stableSlow, 121);
+      LatencyCache.instance.put(jitteryFast, 85);
+      LatencyCache.instance.put(jitteryFast, 250);
+      LatencyCache.instance.put(jitteryFast, 90);
+      final out =
+          LatencyTestService.sortByLatency([stableSlow, jitteryFast], carrier: '电信');
+      expect(_names(out), ['S7 电信实测100M', 'S6 电信实测100M']);
     });
   });
 }

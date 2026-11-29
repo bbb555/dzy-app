@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/subscription_service.dart';
 import '../utils/node_region.dart';
 import '../models/notice.dart';
+import '../services/carrier_service.dart';
 import '../services/connection_supervisor.dart';
 import '../services/traffic_speed_service.dart';
 import '../services/usage_service.dart';
@@ -43,6 +44,10 @@ class HomeDashboard extends StatefulWidget {
   /// v1.3.0 细分连接阶段（为 null 时按 isConnected/isConnecting/isError 推导，兼容旧调用）
   final ConnPhase? phase;
 
+  /// v1.6.8：当前真实运营商（null = 启动时自动探测）——仅用于首页「累计用量」
+  /// 卡 sub 展示；预览测试可注入固定值
+  final String? carrier;
+
   /// 全部线路不可用时「刷新线路并重试」
   final Future<void> Function()? onRefreshAndRetry;
 
@@ -66,6 +71,7 @@ class HomeDashboard extends StatefulWidget {
     this.onVideoFirstChanged,
     this.phase,
     this.onRefreshAndRetry,
+    this.carrier,
   });
 
   @override
@@ -75,12 +81,21 @@ class HomeDashboard extends StatefulWidget {
 class _HomeDashboardState extends State<HomeDashboard> {
   final _usage = UsageService.instance;
   DateTime? _connectedAt;
+  String? _carrier;
 
   @override
   void initState() {
     super.initState();
     if (widget.isConnected) _connectedAt = DateTime.now();
     Future.delayed(const Duration(milliseconds: 1200), _checkNotice);
+    // v1.6.8：首页「累计用量」卡 sub 展示当前真实运营商（未连接态也显示，
+    // 判定走物理网络不受 VPN 影响；拿不到为 null 则不显示）
+    _carrier = widget.carrier;
+    unawaited(CarrierService.instance.current().then((c) {
+      if (!mounted) return;
+      final v = c ?? widget.carrier;
+      if (v != null && _carrier != v) setState(() => _carrier = v);
+    }));
   }
 
   @override
@@ -849,6 +864,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
                   icon: Icons.data_usage_rounded,
                   label: '累计用量',
                   value: formatBytes(total),
+                  sub: _carrier != null ? '当前网络 · $_carrier' : null,
                 ),
                 const SizedBox(width: 10),
                 _OverviewTile(

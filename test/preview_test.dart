@@ -158,6 +158,8 @@ void main() {
 
   testWidgets('preview nodes (选线中心·筛选搜索)', (tester) async {
     _setPhone(tester);
+    tester.view.physicalSize = const Size(1080, 2640);
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: AppTheme.dark(),
@@ -165,7 +167,7 @@ void main() {
         backgroundColor: AppColors.background,
         body: SizedBox(
           width: 360,
-          height: 740,
+          height: 800,
           child: NodePickerSheet(
             onNodeSelected: (_) {},
             previewNodes: _nodes(),
@@ -178,6 +180,35 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await expectLater(find.byType(NodePickerSheet),
         matchesGoldenFile('goldens/preview_nodes.png'));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('preview nodes carrier (选线中心·识别到运营商·电信)', (tester) async {
+    _setPhone(tester);
+    tester.view.physicalSize = const Size(1080, 2640);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.dark(),
+      home: Scaffold(
+        backgroundColor: AppColors.background,
+        body: SizedBox(
+          width: 360,
+          height: 800,
+          child: NodePickerSheet(
+            onNodeSelected: (_) {},
+            previewNodes: _nodes(),
+            currentName: '香港 01',
+            autoMode: false,
+            carrier: '电信',
+          ),
+        ),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 400));
+    await expectLater(find.byType(NodePickerSheet),
+        matchesGoldenFile('goldens/preview_nodes_carrier.png'));
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
   });

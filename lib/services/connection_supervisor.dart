@@ -434,6 +434,7 @@ class HealthMonitor {
     this.recheckDelay = const Duration(seconds: 6),
     this.handoverGrace = const Duration(seconds: 20),
     this.failThreshold = 2,
+    this.slowLatencyMs = 0,
   });
 
   final Future<ProbeResult> Function() probeEgress;
@@ -452,6 +453,12 @@ class HealthMonitor {
   /// 网络切换后的宽限期：期间的探测失败多半是切换过程中的短暂中断，不据此切换线路
   final Duration handoverGrace;
   final int failThreshold;
+
+  /// 出网探测「慢速」阈值（ms）。> 0 时启用延迟劣化判定：连续 [failThreshold] 次
+  /// 探测成功但延迟 ≥ 该值时，视为线路劣化（unhealthy）→ 触发自动切换更快线路；
+  /// 周期检查带来的延迟上升（几百 ms 的线路波动）未达阈值不会被误切。
+  /// 0 = 关闭（只按「通/不通」判定，1.6.3 及以前的行为）。
+  final int slowLatencyMs;
 
   HealthVerdict? _last;
   HealthVerdict? get lastVerdict => _last;
@@ -529,7 +536,10 @@ class HealthMonitor {
       for (var i = 0; i < failThreshold; i++) {
         final r = await probeEgress();
         if (g != _gen) return HealthVerdict.skipped;
-        if (r.ok) return done(HealthVerdict.healthy);
+        // v1.6.4：延迟劣化判定——探测「通」但延迟 ≥ 阈值也算一次不健康
+        // （连接成功后延迟从几十涨到几百几千 = 线路劣化，不能只等它彻底断开才换线）
+        final slow = slowLatencyMs > 0 && r.ok && r.ms != null && r.ms! >= slowLatencyMs;
+        if (r.ok && !slow) return done(HealthVerdict.healthy);
         if (i < failThreshold - 1) await Future.delayed(recheckDelay);
         if (g != _gen) return HealthVerdict.skipped;
       }
@@ -543,7 +553,8 @@ class HealthMonitor {
         if (g != _gen) return HealthVerdict.skipped;
         final r = await probeEgress();
         if (g != _gen) return HealthVerdict.skipped;
-        if (r.ok) return done(HealthVerdict.healthy);
+        final slow2 = slowLatencyMs > 0 && r.ok && r.ms != null && r.ms! >= slowLatencyMs;
+        if (r.ok && !slow2) return done(HealthVerdict.healthy);
         // 宽限期内即使本机网络正常也不切线路：报「网络不稳定」，[recoverInterval] 后再查
         return done(HealthVerdict.offline);
       }

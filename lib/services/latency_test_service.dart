@@ -188,12 +188,14 @@ class LatencyTestService {
   /// 线路排序（「自动选择」核心）。[videoFirst] 为 true 时按「视频优先」口径，
   /// 否则为 v1.5.9 智能口径（默认，不退化）：
   ///
-  /// 智能模式：
-  /// 1. 延迟分档（[smartLatencyBandMs] 一档）：档位低者永远优先——代理体验由 RTT 决定；
-  /// 2. 同档内先按带宽档位：正常（≥[smartLowBandwidthMbps]）→ 低带宽（<20）→ 无带宽，
-  ///    低带宽节点自动后置但在无带宽节点之前；
-  /// 3. 同档同带宽档再比实测带宽（大者优先）；
-  /// 4. 再按延迟升序，最后保原始顺序稳定；延迟 null（测不通/未测）恒垫底。
+  /// 智能模式（v1.6.4 起带宽优先，队长定版）：
+  /// 1. 延迟 null（测不通/未测）恒垫底；
+  /// 2. 先按带宽档位：正常（≥[smartLowBandwidthMbps]）→ 低带宽（<20）→ 无带宽，
+  ///    档位低者永远优先——选线先选「跑得动」的，而不是只选「握手快」的；
+  /// 3. 同档内比实测带宽（大者优先）；
+  /// 4. 再按延迟分档（[smartLatencyBandMs] 一档）；
+  /// 5. 同带宽同延迟档内比稳定性（历史抖动小者优先，v1.6.8 起）；
+  /// 6. 延迟升序，最后保原始顺序稳定。
   ///
   /// 视频优先模式：
   /// 1. 先按带宽分档：≥[videoBandHighMbps]、≥[videoBandMidMbps]、≥[videoBandLowMbps]、
@@ -204,7 +206,8 @@ class LatencyTestService {
   /// v1.6.3 按运营商选线：[carrier] 非空（电信/联通/移动/其他）时，参与分档与比较的
   /// 带宽改用该节点「该运营商的实测带宽」（[ServerNode.carrierMbps]）；节点没有该运营商的
   /// 实测数据时按「无带宽」参与（不拿别人的带宽冒充，也不额外惩罚，仍可靠延迟排队）。
-  /// [carrier] 为 null 时逐字节等价于 1.6.2 行为（回归要求）。
+  /// v1.6.4：带宽优先语义对 [carrier] 为空同样生效（用主带宽 [ServerNode.bandwidthMbps]），
+  /// 不再退回纯延迟排序。
   static List<ServerNode> sortByLatency(
     List<ServerNode> nodes, {
     bool videoFirst = false,
@@ -241,24 +244,47 @@ class LatencyTestService {
     return 3;
   }
 
-  /// 智能模式比较器（延迟分档 → 带宽档 → 带宽值 → 延迟 → 原始顺序）
+  /// 智能模式比较器（带宽档 → 带宽值 → 延迟分档 → 稳定性 → 延迟 → 原始顺序）。
+  /// v1.6.4（队长定版）：带宽优先，延迟只做同带宽内的次级排序。
+  /// v1.6.8（队长定版）：同带宽、同延迟分档内再加「稳定性」——抖动小的优先
+  /// （历史不足 2 轮 = 无信息中性，不会把单轮快照当稳定证据）。
   static int _compareSmart(
       MapEntry<int, ServerNode> a, MapEntry<int, ServerNode> b, String? carrier) {
+    // 延迟 null（测不通/未测）恒垫底，不管带宽多大
     final la = a.value.latency, lb = b.value.latency;
     if (la == null && lb == null) return a.key.compareTo(b.key);
     if (la == null) return 1;
     if (lb == null) return -1;
-    final fa = la ~/ smartLatencyBandMs, fb = lb ~/ smartLatencyBandMs;
-    if (fa != fb) return fa.compareTo(fb);
+    // 1. 带宽档：正常（≥20M）→ 低（<20M）→ 无
     final bwA = _bandwidthFor(a.value, carrier);
     final bwB = _bandwidthFor(b.value, carrier);
     final ta = _smartBandwidthTier(bwA);
     final tb = _smartBandwidthTier(bwB);
     if (ta != tb) return ta.compareTo(tb);
+    // 2. 同档内比实测带宽值（大者优先）
     final ba = bwA ?? -1, bb = bwB ?? -1;
     if (ba != bb) return bb.compareTo(ba);
+    // 3. 同带宽再按延迟分档（30ms 一档）
+    final fa = la ~/ smartLatencyBandMs, fb = lb ~/ smartLatencyBandMs;
+    if (fa != fb) return fa.compareTo(fb);
+    // 4. 同带宽同延迟档：比稳定性（历史抖动小者优先，无信息垫底）
+    final sa = _smartStabilityTier(a.value);
+    final sb = _smartStabilityTier(b.value);
+    if (sa != sb) return sa.compareTo(sb);
+    // 5. 延迟升序
     if (la != lb) return la.compareTo(lb);
     return a.key.compareTo(b.key);
+  }
+
+  /// 稳定性分档（越小越稳）：0 很稳（<30ms）→ 1 稳（<60ms）→ 2 一般（<120ms）→
+  /// 3 波动（≥120ms）→ 4 无信息（历史不足 2 轮，中性垫底，不算稳定也不能算坏）。
+  static int _smartStabilityTier(ServerNode n) {
+    final j = LatencyCache.instance.jitterOf(n);
+    if (j == null) return 4;
+    if (j < 30) return 0;
+    if (j < 60) return 1;
+    if (j < 120) return 2;
+    return 3;
   }
 
   /// 视频优先模式比较器（带宽分档 → 延迟升序 → 原始顺序）
@@ -287,12 +313,17 @@ class LatencyTestService {
   }
 }
 
-/// 测速结果缓存：按「地址:端口」记录最近一次 TCP 握手延迟（-1 表示测不通）。
+/// 测速结果缓存：按「地址:端口」记录最近多轮 TCP 握手延迟（-1 表示测不通），
+/// 用作排序的「稳定性」数据源（同带宽、同延迟下抖动小者优先）。
 class LatencyCache {
   LatencyCache._();
+
   static final LatencyCache instance = LatencyCache._();
 
-  static const String _prefsKey = 'latency_cache_v1';
+  static const String _prefsKey = 'latency_cache_v2';
+
+  /// 每个端点最多保留几轮历史（超过则丢最旧的）
+  static const int maxHistory = 6;
 
   final Map<String, _Entry> _m = {};
   bool _loaded = false;
@@ -306,16 +337,39 @@ class LatencyCache {
     _loaded = true;
   }
 
+  /// 记录一轮测速（保留最近 [maxHistory] 轮）。
   void put(ServerNode n, int? ms) {
-    _m[keyOf(n)] = _Entry(ms ?? -1, DateTime.now());
+    final k = keyOf(n);
+    final e = _m.putIfAbsent(k, _Entry.new);
+    e.push(ms ?? -1);
+    e.trim();
   }
 
+  /// 最近一次可用延迟（30 分钟内）。
   int? get(ServerNode n, {Duration maxAge = const Duration(minutes: 30)}) {
     final e = _m[keyOf(n)];
     if (e == null) return null;
     final age = DateTime.now().difference(e.at);
     if (age.isNegative || age > maxAge) return null;
-    return e.ms < 0 ? null : e.ms;
+    return e.lastOk;
+  }
+
+  /// 抖动（ms）：同一端点最近几轮延迟的最大跨度（max-min）。
+  /// 历史不足 2 轮或 30 分钟内无参考 → null（无法判断稳定性）。
+  int? jitterOf(ServerNode n,
+      {Duration maxAge = const Duration(minutes: 30)}) {
+    final e = _m[keyOf(n)];
+    if (e == null) return null;
+    final age = DateTime.now().difference(e.at);
+    if (age.isNegative || age > maxAge) return null;
+    final vs = e.oks;
+    if (vs.length < 2) return null;
+    var lo = vs.first, hi = vs.first;
+    for (final v in vs.skip(1)) {
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    return hi - lo;
   }
 
   /// 把缓存的延迟套到节点上，返回有可用延迟的节点数
@@ -344,11 +398,20 @@ class LatencyCache {
       final j = jsonDecode(raw);
       if (j is! Map) return;
       j.forEach((k, v) {
-        if (v is List && v.length == 2) {
-          _m.putIfAbsent(
-              k.toString(),
-              () => _Entry((v[0] as num).toInt(),
-                  DateTime.fromMillisecondsSinceEpoch((v[1] as num).toInt())));
+        if (v is List && v.length >= 2) {
+          if (v.length == 2) {
+            // v1 兼容：[ms, atMs] → 单轮历史
+            _m.putIfAbsent(
+                k.toString(),
+                () => _Entry.fromV1((v[0] as num).toInt(),
+                    (v[1] as num).toInt()));
+          } else {
+            // v2：最后一位是最后更新时间，其余是延迟历史
+            final ms = [for (var i = 0; i < v.length - 1; i++) (v[i] as num).toInt()];
+            _m.putIfAbsent(
+                k.toString(),
+                () => _Entry.fromV2(ms, (v[v.length - 1] as num).toInt()));
+          }
         }
       });
     } catch (_) {}
@@ -359,10 +422,13 @@ class LatencyCache {
       // 只保留最近 300 个端点，避免订阅频繁变化时无限增长
       final entries = _m.entries.toList()
         ..sort((a, b) => b.value.at.compareTo(a.value.at));
-      final keep = {
-        for (final e in entries.take(300))
-          e.key: [e.value.ms, e.value.at.millisecondsSinceEpoch]
-      };
+      final keep = <String, dynamic>{};
+      for (final e in entries.take(300)) {
+        keep[e.key] = [
+          for (final ms in e.value.history) ms,
+          e.value.at.millisecondsSinceEpoch
+        ];
+      }
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_prefsKey, jsonEncode(keep));
     } catch (_) {}
@@ -370,7 +436,42 @@ class LatencyCache {
 }
 
 class _Entry {
-  final int ms;
-  final DateTime at;
-  const _Entry(this.ms, this.at);
+  /// 时间上从旧到新的延迟序列（-1 = 测不通），最多 [LatencyCache.maxHistory] 个。
+  final List<int> history;
+  _Entry() : history = [];
+
+  _Entry.fromV1(int ms, int atMs)
+      : history = [ms],
+        _at = DateTime.fromMillisecondsSinceEpoch(atMs);
+
+  /// v2 格式：已有延迟历史 + 最后更新时间
+  _Entry.fromV2(List<int> ms, int atMs)
+      : history = List.of(ms),
+        _at = DateTime.fromMillisecondsSinceEpoch(atMs);
+
+  DateTime _at = DateTime.now();
+
+  DateTime get at => _at;
+
+  void push(int ms) {
+    history.add(ms);
+    _at = DateTime.now();
+  }
+
+  void trim() {
+    if (history.length > LatencyCache.maxHistory) {
+      history.removeRange(0, history.length - LatencyCache.maxHistory);
+    }
+  }
+
+  /// 最近一次可用的延迟（跳过 -1）
+  int? get lastOk {
+    for (var i = history.length - 1; i >= 0; i--) {
+      if (history[i] >= 0) return history[i];
+    }
+    return null;
+  }
+
+  /// 可用的延迟序列（不含 -1）
+  List<int> get oks => [for (final v in history) if (v >= 0) v];
 }
