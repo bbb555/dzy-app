@@ -238,7 +238,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
       children: [
         // 深空背景：氛围光晕 + 星点（连接态更亮）
         Positioned.fill(
-            child: DeepSpaceBackground(lit: st == OrbState.connected)),
+            child: _SpinningBackground(lit: st == OrbState.connected)),
         LayoutBuilder(
           builder: (context, box) {
         final compact = box.maxHeight < 850;
@@ -357,22 +357,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
                       ),
                     ),
                     // ── v1.5.8：线路质量行（地区 / 实时延迟 / 实测带宽）──
-                    if (_phase == ConnPhase.connected &&
-                        widget.nodeName != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Entrance(
-                          delayMs: 240,
-                          dy: 14,
-                          child: _LineQualityRow(
-                            name: widget.nodeName!,
-                            lat: widget.liveLatency ?? widget.nodeLatency,
-                            live: widget.liveLatency != null,
-                            bw: widget.nodeBandwidth,
-                            entry: widget.nodeLatency,
-                          ),
-                        ),
-                      ),
+                    // v1.6.9：移到「轻触光球…」提示文字下方，先看到状态再看到明细
                     AnimatedSwitcher(
                       duration: DzMotion.base,
                       transitionBuilder: _fadeUp,
@@ -448,6 +433,23 @@ class _HomeDashboardState extends State<HomeDashboard> {
                               ],
                             ),
                     ),
+                    // ── v1.6.9：线路质量行移到「轻触光球…」提示下方 ──
+                    if (_phase == ConnPhase.connected &&
+                        widget.nodeName != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Entrance(
+                          delayMs: 240,
+                          dy: 14,
+                          child: _LineQualityRow(
+                            name: widget.nodeName!,
+                            lat: widget.liveLatency ?? widget.nodeLatency,
+                            live: widget.liveLatency != null,
+                            bw: widget.nodeBandwidth,
+                            entry: widget.nodeLatency,
+                          ),
+                        ),
+                      ),
                     SizedBox(height: gap),
                   ],
                 ),
@@ -907,6 +909,40 @@ class _HomeDashboardState extends State<HomeDashboard> {
     return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
   }
 
+}
+
+/// 深空背景 + 缓慢自转的地球（自转角 0..1 每 120s 一圈）
+class _SpinningBackground extends StatefulWidget {
+  final bool lit;
+  const _SpinningBackground({super.key, required this.lit});
+
+  @override
+  State<_SpinningBackground> createState() => _SpinningBackgroundState();
+}
+
+class _SpinningBackgroundState extends State<_SpinningBackground>
+    with TickerProviderStateMixin {
+  late final AnimationController _spin = AnimationController(
+      vsync: this, duration: const Duration(seconds: 120))..repeat();
+  // v1.6.9：数据流快速循环（6s 一圈），让弧上光点明显流动
+  late final AnimationController _flow = AnimationController(
+      vsync: this, duration: const Duration(seconds: 6))..repeat();
+
+  @override
+  void dispose() {
+    _spin.dispose();
+    _flow.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([_spin, _flow]),
+      builder: (_, __) => DeepSpaceBackground(
+          phase: _spin.value, lit: widget.lit, dataFlow: _flow.value),
+    );
+  }
 }
 
 class _SessionTimer extends StatefulWidget {
@@ -1609,14 +1645,19 @@ class _OverviewTile extends StatelessWidget {
                         style: DzText.metric.copyWith(
                             fontSize: 14, color: AppColors.textPrimary)),
                   ),
-                  if (sub != null) ...[
-                    const SizedBox(height: 2),
-                    Text(sub!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: DzText.caption.copyWith(
-                            fontSize: 10.5, color: AppColors.textTertiary)),
-                  ],
+                  const SizedBox(height: 2),
+                  SizedBox(
+                    // v1.6.9：sub 槽位恒占位，保证四框严格等高
+                    height: 15,
+                    child: sub == null
+                        ? null
+                        : Text(sub!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: DzText.caption.copyWith(
+                                fontSize: 10.5,
+                                color: AppColors.textTertiary)),
+                  ),
                 ],
               ),
             ),
