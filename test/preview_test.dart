@@ -102,6 +102,7 @@ void main() {
       home: Scaffold(
         backgroundColor: AppColors.background,
         body: HomeDashboard(
+          carrier: '电信',
           onConnectPressed: () {},
           onOpenNodes: () {},
           onOpenHistory: () {},
@@ -133,6 +134,7 @@ void main() {
       home: Scaffold(
         backgroundColor: AppColors.background,
         body: HomeDashboard(
+          carrier: '电信',
           onConnectPressed: () {},
           onOpenNodes: () {},
           onOpenHistory: () {},
@@ -152,6 +154,38 @@ void main() {
     await tester.pump(const Duration(milliseconds: 900));
     await expectLater(find.byType(MaterialApp),
         matchesGoldenFile('goldens/preview_home_contrast.png'));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('preview home idle (首页·未连接)', (tester) async {
+    _setPhone(tester);
+    await tester.pumpWidget(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.dark(),
+      home: Scaffold(
+        backgroundColor: AppColors.background,
+        body: HomeDashboard(
+          carrier: '电信',
+          onConnectPressed: () {},
+          onOpenNodes: () {},
+          onOpenHistory: () {},
+          isConnected: false,
+          statusMessage: '未连接',
+          nodeName: '自动选择',
+          nodeLatency: null,
+          liveLatency: null,
+          nodeBandwidth: null,
+          nodeProtocol: 'Hysteria2',
+          autoMode: true,
+          phase: ConnPhase.idle,
+        ),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pump(const Duration(milliseconds: 900));
+    await expectLater(find.byType(MaterialApp),
+        matchesGoldenFile('goldens/preview_home_idle.png'));
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
   });

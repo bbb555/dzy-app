@@ -16,6 +16,7 @@ import '../services/usage_service.dart';
 import '../services/user_data_service.dart';
 import '../services/v2ray_service.dart';
 import '../theme/app_colors.dart';
+import '../widgets/carrier_badge.dart';
 import '../widgets/connect_orb.dart';
 import '../widgets/dz_ui.dart';
 import '../widgets/starfield.dart';
@@ -88,9 +89,13 @@ class _HomeDashboardState extends State<HomeDashboard> {
     super.initState();
     if (widget.isConnected) _connectedAt = DateTime.now();
     Future.delayed(const Duration(milliseconds: 1200), _checkNotice);
-    // v1.6.8：首页「累计用量」卡 sub 展示当前真实运营商（未连接态也显示，
-    // 判定走物理网络不受 VPN 影响；拿不到为 null 则不显示）
+    // v1.6.9：光球下方「当前真实网络」徽章（判定走物理网络，不受 VPN 影响）
     _carrier = widget.carrier;
+    _detectCarrier();
+  }
+
+  /// 探测当前真实运营商；失败保留 widget.carrier 兜底
+  void _detectCarrier() {
     unawaited(CarrierService.instance.current().then((c) {
       if (!mounted) return;
       final v = c ?? widget.carrier;
@@ -236,9 +241,11 @@ class _HomeDashboardState extends State<HomeDashboard> {
     final st = _orbState;
     return Stack(
       children: [
-        // 深空背景：氛围光晕 + 星点（连接态更亮）
+        // v1.6.9 背景：点阵世界地图 + 城市节点 + 洲际数据流
+        // （未连接：冷白缓慢流动；已连接：转金、流速加快、光点更亮）
         Positioned.fill(
-            child: _SpinningBackground(lit: st == OrbState.connected)),
+          child: GlobeNetworkBackground(lit: st == OrbState.connected),
+        ),
         LayoutBuilder(
           builder: (context, box) {
         final compact = box.maxHeight < 850;
@@ -356,8 +363,25 @@ class _HomeDashboardState extends State<HomeDashboard> {
                         ),
                       ),
                     ),
+                    SizedBox(height: compact ? 2 : 6),
                     // ── v1.5.8：线路质量行（地区 / 实时延迟 / 实测带宽）──
-                    // v1.6.9：移到「轻触光球…」提示文字下方，先看到状态再看到明细
+                    if (_phase == ConnPhase.connected &&
+                        widget.nodeName != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Entrance(
+                          delayMs: 240,
+                          dy: 14,
+                          child: _LineQualityRow(
+                            name: widget.nodeName!,
+                            lat: widget.liveLatency ?? widget.nodeLatency,
+                            live: widget.liveLatency != null,
+                            bw: widget.nodeBandwidth,
+                            entry: widget.nodeLatency,
+                          ),
+                        ),
+                      ),
+                    SizedBox(height: compact ? 2 : 4),
                     AnimatedSwitcher(
                       duration: DzMotion.base,
                       transitionBuilder: _fadeUp,
@@ -433,23 +457,22 @@ class _HomeDashboardState extends State<HomeDashboard> {
                               ],
                             ),
                     ),
-                    // ── v1.6.9：线路质量行移到「轻触光球…」提示下方 ──
-                    if (_phase == ConnPhase.connected &&
-                        widget.nodeName != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Entrance(
-                          delayMs: 240,
-                          dy: 14,
-                          child: _LineQualityRow(
-                            name: widget.nodeName!,
-                            lat: widget.liveLatency ?? widget.nodeLatency,
-                            live: widget.liveLatency != null,
-                            bw: widget.nodeBandwidth,
-                            entry: widget.nodeLatency,
+                    // ── v1.6.9：当前真实网络徽章（轻触光球文字下方）──
+                    Padding(
+                      padding: EdgeInsets.only(top: compact ? 8 : 12),
+                      child: Entrance(
+                        delayMs: 200,
+                        dy: 10,
+                        child: Center(
+                          child: CarrierBadge(
+                            carrier: _carrier,
+                            lit: _phase == ConnPhase.connected,
+                            compact: compact,
+                            onTap: _detectCarrier,
                           ),
                         ),
                       ),
+                    ),
                     SizedBox(height: gap),
                   ],
                 ),
@@ -866,7 +889,10 @@ class _HomeDashboardState extends State<HomeDashboard> {
                   icon: Icons.data_usage_rounded,
                   label: '累计用量',
                   value: formatBytes(total),
-                  sub: _carrier != null ? '当前网络 · $_carrier' : null,
+                  // v1.6.9：运营商已移到光球下方徽章，这里改显示上下行明细
+                  sub: total > 0
+                      ? '↑${formatBytes(u.totalUp)} ↓${formatBytes(u.totalDown)}'
+                      : null,
                 ),
                 const SizedBox(width: 10),
                 _OverviewTile(
@@ -909,40 +935,6 @@ class _HomeDashboardState extends State<HomeDashboard> {
     return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
   }
 
-}
-
-/// 深空背景 + 缓慢自转的地球（自转角 0..1 每 120s 一圈）
-class _SpinningBackground extends StatefulWidget {
-  final bool lit;
-  const _SpinningBackground({super.key, required this.lit});
-
-  @override
-  State<_SpinningBackground> createState() => _SpinningBackgroundState();
-}
-
-class _SpinningBackgroundState extends State<_SpinningBackground>
-    with TickerProviderStateMixin {
-  late final AnimationController _spin = AnimationController(
-      vsync: this, duration: const Duration(seconds: 120))..repeat();
-  // v1.6.9：数据流快速循环（6s 一圈），让弧上光点明显流动
-  late final AnimationController _flow = AnimationController(
-      vsync: this, duration: const Duration(seconds: 6))..repeat();
-
-  @override
-  void dispose() {
-    _spin.dispose();
-    _flow.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: Listenable.merge([_spin, _flow]),
-      builder: (_, __) => DeepSpaceBackground(
-          phase: _spin.value, lit: widget.lit, dataFlow: _flow.value),
-    );
-  }
 }
 
 class _SessionTimer extends StatefulWidget {
@@ -1618,6 +1610,8 @@ class _OverviewTile extends StatelessWidget {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        // v1.6.9：四张小卡统一最小高度，避免「线路延迟」带 sub 行时比其它卡高
+        constraints: const BoxConstraints(minHeight: 62),
         decoration: BoxDecoration(
           color: const Color(0x12FFFFFF),
           borderRadius: BorderRadius.circular(14),
@@ -1645,19 +1639,14 @@ class _OverviewTile extends StatelessWidget {
                         style: DzText.metric.copyWith(
                             fontSize: 14, color: AppColors.textPrimary)),
                   ),
-                  const SizedBox(height: 2),
-                  SizedBox(
-                    // v1.6.9：sub 槽位恒占位，保证四框严格等高
-                    height: 15,
-                    child: sub == null
-                        ? null
-                        : Text(sub!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: DzText.caption.copyWith(
-                                fontSize: 10.5,
-                                color: AppColors.textTertiary)),
-                  ),
+                  if (sub != null) ...[
+                    const SizedBox(height: 2),
+                    Text(sub!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: DzText.caption.copyWith(
+                            fontSize: 10.5, color: AppColors.textTertiary)),
+                  ],
                 ],
               ),
             ),
