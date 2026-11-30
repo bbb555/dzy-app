@@ -7,10 +7,10 @@ import '../theme/app_colors.dart';
 
 enum OrbState { idle, connecting, connected, error }
 
-/// 首页核心：金色表盘式连接球
-/// - 空闲：暗金表盘缓慢呼吸
-/// - 连接中：彗星弧高速旋转 + 金色涟漪扩散
-/// - 已连接：表盘刻度逐格点亮，内盘变为香槟金，柔和光晕
+/// 首页核心：城市名构成的 3D 文字地球（连接球）
+/// - 空闲：深蓝玻璃球 + 冷白城市名，缓慢自转
+/// - 连接中：旋转加速 + 金色彗星弧 + 涟漪扩散
+/// - 已连接：城市名逐一点亮为金色，球体镀金辉光
 class ConnectOrb extends StatefulWidget {
   final OrbState state;
   final VoidCallback? onTap;
@@ -129,7 +129,9 @@ class _ConnectOrbState extends State<ConnectOrb> with TickerProviderStateMixin {
                           shape: BoxShape.circle,
                           gradient: RadialGradient(
                             colors: [
-                              (st == OrbState.error ? AppColors.danger : AppColors.goldMid)
+                              (st == OrbState.error
+                                      ? AppColors.danger
+                                      : AppColors.goldMid)
                                   .withValues(
                                 alpha: connected
                                     ? 0.22 + 0.08 * b
@@ -143,10 +145,10 @@ class _ConnectOrbState extends State<ConnectOrb> with TickerProviderStateMixin {
                           ),
                         ),
                       ),
-                      // 2. 表盘、刻度、彗星弧、涟漪
+                      // 2. 城市名文字地球 + 玻璃球体 + 彗星弧 + 涟漪
                       CustomPaint(
                         size: Size.square(s * 1.35),
-                        painter: _DialPainter(
+                        painter: _CityGlobePainter(
                           orbSize: s,
                           state: st,
                           spin: _spin.value,
@@ -156,8 +158,6 @@ class _ConnectOrbState extends State<ConnectOrb> with TickerProviderStateMixin {
                           lit: lit,
                         ),
                       ),
-                      // 3. 内盘
-                      _InnerDisc(size: s * 0.6, lit: lit, busy: busy, breathe: b, error: st == OrbState.error),
                     ],
                   );
                 },
@@ -170,122 +170,14 @@ class _ConnectOrbState extends State<ConnectOrb> with TickerProviderStateMixin {
   }
 }
 
-class _InnerDisc extends StatelessWidget {
-  final double size;
-  final double lit;
-  final bool busy;
-  final bool error;
-  final double breathe;
-  const _InnerDisc({
-    required this.size,
-    required this.lit,
-    required this.busy,
-    required this.breathe,
-    required this.error,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final darkA = const Color(0xFF1A2350);
-    final darkB = const Color(0xFF080C1C);
-    Color lerp(Color a, Color b) => Color.lerp(a, b, lit)!;
-    final iconColor = Color.lerp(
-      error ? AppColors.danger : AppColors.gold,
-      AppColors.onGold,
-      lit,
-    )!;
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: RadialGradient(
-          center: const Alignment(-0.35, -0.45),
-          radius: 1.1,
-          colors: [lerp(darkA, AppColors.goldLight), lerp(darkB, AppColors.goldShadow)],
-        ),
-        border: Border.all(
-          width: 1.2,
-          color: busy
-              ? AppColors.gold.withValues(alpha: 0.35 + 0.45 * breathe)
-              : Color.lerp(const Color(0x55E8C987), const Color(0xAAFFF1CC), lit)!,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.55),
-            blurRadius: 30,
-            offset: const Offset(0, 16),
-          ),
-          BoxShadow(
-            color: AppColors.goldMid.withValues(alpha: 0.45 * lit),
-            blurRadius: 40,
-            spreadRadius: 2,
-          ),
-        ],
-      ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          // 玻璃高光
-          Positioned(
-            top: size * 0.08,
-            child: Container(
-              width: size * 0.62,
-              height: size * 0.3,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(size),
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.white.withValues(alpha: 0.16 + 0.1 * lit),
-                    Colors.white.withValues(alpha: 0),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Opacity(
-            opacity: busy ? 0.55 + 0.45 * breathe : 1,
-            child: CustomPaint(
-              size: Size.square(size * 0.34),
-              painter: _PowerIconPainter(color: iconColor),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PowerIconPainter extends CustomPainter {
-  final Color color;
-  _PowerIconPainter({required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = size.width * 0.1;
-    final c = Offset(size.width / 2, size.height / 2 + size.height * 0.04);
-    final r = size.width * 0.4;
-    canvas.drawArc(Rect.fromCircle(center: c, radius: r), -math.pi / 2 + 0.62,
-        2 * math.pi - 1.24, false, p);
-    canvas.drawLine(Offset(size.width / 2, size.height * 0.02),
-        Offset(size.width / 2, size.height * 0.46), p);
-  }
-
-  @override
-  bool shouldRepaint(_PowerIconPainter old) => old.color != color;
-}
-
-class _DialPainter extends CustomPainter {
+/// 3D 文字地球：城市名按真实经纬度落在球面上，绕竖直轴自转，
+/// 透视投影——正面字大且亮、背面字小且淡，贴在玻璃球上。
+class _CityGlobePainter extends CustomPainter {
   final double orbSize;
   final OrbState state;
   final double spin, ripple, breathe, slow, lit;
-  _DialPainter({
+
+  _CityGlobePainter({
     required this.orbSize,
     required this.state,
     required this.spin,
@@ -295,21 +187,227 @@ class _DialPainter extends CustomPainter {
     required this.lit,
   });
 
+  /// 城市名→经纬度（度）。为视觉均匀起见按斐波那契球面分布
+  /// （真实经纬度会让欧亚城市在投影中扎堆重叠），名字仍取真实枢纽城市。
+  static const List<String> _kNames = [
+    '北京', '上海', '香港', '东京', '首尔', '新加坡', '曼谷', '迪拜',
+    '伦敦', '巴黎', '莫斯科', '纽约', '洛杉矶', '悉尼', '孟买', '法兰克福',
+  ];
+
+  /// 第 i 个城市在单位球上的经纬度（斐波那契球面均匀分布）
+  static (double, double) _fibLatLon(int i, int n) {
+    final y = 1 - (i / (n - 1)) * 2; // -1..1
+    final r = math.sqrt(math.max(0, 1 - y * y));
+    final theta = i * 2.39996323; // 黄金角
+    final lat = math.asin(y) * 180 / math.pi;
+    final lon = theta * 180 / math.pi;
+    return (lat, lon);
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final c = size.center(Offset.zero);
-    final R = orbSize / 2;
+    final R = orbSize * 0.52;
     final busy = state == OrbState.connecting;
     final err = state == OrbState.error;
-    final accent = err ? AppColors.danger : AppColors.gold;
 
-    // 涟漪
+    // ── 玻璃球体：深蓝径向渐变，透明底 + 高光 ──
+    final sphere = Rect.fromCircle(center: c, radius: R);
+    canvas.drawCircle(
+      c,
+      R,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(-0.3, -0.4),
+          radius: 1.1,
+          colors: [
+            Color.lerp(const Color(0xFF182A5E), const Color(0xFF3A5FA8), lit)!,
+            Color.lerp(const Color(0xFF0A1030), const Color(0xFF12305E), lit)!,
+          ],
+        ).createShader(sphere),
+    );
+    // 玻璃描边：未连接冷蓝、已连接金
+    canvas.drawCircle(
+      c,
+      R,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = Color.lerp(
+                const Color(0x3D8296FF), const Color(0x99E8C987), lit)!
+            .withValues(alpha: 0.35 + 0.35 * breathe),
+    );
+    // 顶部玻璃高光
+    canvas.drawArc(
+      Rect.fromCircle(center: c, radius: R * 0.86),
+      -math.pi * 0.85,
+      math.pi * 0.7,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = 3
+        ..color = Colors.white.withValues(alpha: 0.08 + 0.12 * lit),
+    );
+
+    // ── 3D 投影：绕竖直轴自转 + 固定倾角 + 透视 ──
+    final spinY = slow * 2 * math.pi * (busy ? 2.2 : 1.0) + spin * 2 * math.pi;
+    final tilt = -0.38;
+    final cosY = math.cos(spinY), sinY = math.sin(spinY);
+    final cosT = math.cos(tilt), sinT = math.sin(tilt);
+
+    // 3D 点 → 屏幕坐标（正交透视，f 越大越平）
+    (double, double, double) project(double lat, double lon) {
+      final la = lat * math.pi / 180, lo = lon * math.pi / 180;
+      var x = math.cos(la) * math.cos(lo);
+      var y = math.sin(la);
+      var z = math.cos(la) * math.sin(lo);
+      // 绕 Y 自转
+      final x1 = x * cosY + z * sinY;
+      final z1 = -x * sinY + z * cosY;
+      // 绕 X 固定倾斜
+      final y2 = y * cosT - z1 * sinT;
+      final z2 = y * sinT + z1 * cosT;
+      return (x1, y2, z2);
+    }
+
+    // ── 经纬网（淡蓝线，增强球体立体感）──
+    final gridPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.7
+      ..color = Color.lerp(
+          const Color(0x248296FF), const Color(0x3DE8C987), lit)!;
+    for (var la = -60.0; la <= 60.0; la += 30) {
+      final path = Path();
+      for (var lo = 0.0; lo <= 360.0; lo += 6) {
+        final p = project(la, lo);
+        // 背面（z<0）变淡
+        final a = (0.35 + 0.65 * (1 - (p.$3 + 1) / 2)) * 0.55;
+        gridPaint.color = Color.lerp(
+            const Color(0x248296FF), const Color(0x3DE8C987), lit)!
+            .withValues(alpha: a);
+        final sx = c.dx + p.$1 * R, sy = c.dy + p.$2 * R * 0.94;
+        if (lo == 0) {
+          path.moveTo(sx, sy);
+        } else {
+          path.lineTo(sx, sy);
+        }
+      }
+      canvas.drawPath(path, gridPaint);
+    }
+    for (var loN = 0; loN < 6; loN++) {
+      final lo = loN * 60.0;
+      final path = Path();
+      for (var la = -90.0; la <= 90.0; la += 6) {
+        final p = project(la, lo);
+        final a =
+            (0.35 + 0.65 * (1 - (p.$3 + 1) / 2)) * 0.45;
+        gridPaint.color = Color.lerp(
+            const Color(0x208296FF), const Color(0x35E8C987), lit)!
+            .withValues(alpha: a);
+        final sx = c.dx + p.$1 * R, sy = c.dy + p.$2 * R * 0.94;
+        if (la == -90) {
+          path.moveTo(sx, sy);
+        } else {
+          path.lineTo(sx, sy);
+        }
+      }
+      canvas.drawPath(path, gridPaint);
+    }
+
+    // ── 城市名：按 z 升序（背面先画、正面后画）。
+    // 只有正对屏幕的半球显示名字，背面半球收敛成数据光点，
+    // 避免真实经纬度下亚洲城市扎堆重叠；同区城市再加伪随机错位。
+    final pts = <(String, double, double, double, double)>[];
+    for (var i = 0; i < _kNames.length; i++) {
+      final (la, lo) = _fibLatLon(i, _kNames.length);
+      final p = project(la, lo);
+      // 伪随机错位：比字的一半小，仅轻微破开同纬度邻居
+      final jx = ((i * 0.7549) % 1.0 - 0.5) * 0.045;
+      final jy = ((i * 0.4127) % 1.0 - 0.5) * 0.035;
+      pts.add((_kNames[i], p.$1 + jx, p.$2 + jy, p.$3, i.toDouble()));
+    }
+    pts.sort((a, b) => a.$4.compareTo(b.$4));
+
+    for (final (name, x, y, z, i) in pts) {
+      final depth = (z + 1) / 2; // 0=正背面 … 1=正面对屏幕
+      final pos = Offset(c.dx + x * R, c.dy + y * R * 0.94);
+      // 背面半球（含侧面）：只画一颗数据光点，不画文字
+      if (z < 0.2) {
+        final d2 = (z + 1) / 2;
+        canvas.drawCircle(
+          pos,
+          1.3 + 0.8 * d2,
+          Paint()
+            ..color = Color.lerp(
+                    const Color(0xFF5F74B8), const Color(0xFF9DAAE8), d2)!
+                .withValues(alpha: 0.16 + 0.3 * d2),
+        );
+        continue;
+      }
+      final scale = 0.62 + 0.5 * depth; // 正面大、侧面小
+      final font = 9.0 + 7.5 * depth * scale; // 9..16px
+      final gold = Color.lerp(AppColors.goldDeep, AppColors.goldLight, depth)!;
+      final ink = Color.lerp(
+          const Color(0xFF8FA0E0), const Color(0xFFE6ECFF), depth)!;
+      final color = Color.lerp(ink, gold, lit)!;
+      final alpha = 0.55 + 0.45 * depth;
+      // 连接成功后额外加一道金色流光
+      final shimmer = state == OrbState.connected
+          ? 0.5 + 0.5 * math.cos(slow * 2 * math.pi - depth * 3)
+          : 0.0;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: name,
+          style: TextStyle(
+            fontFamily: 'NotoSansSC',
+            fontFamilyFallback: const ['NotoColorEmoji', 'NotoSansSC'],
+            fontSize: font,
+            fontWeight: FontWeight.w600,
+            letterSpacing: font * 0.06,
+            color: Color.lerp(color, AppColors.goldLight, shimmer * 0.6)!
+                .withValues(alpha: alpha),
+            shadows: [
+              Shadow(
+                color: Color.lerp(
+                        const Color(0xAA05070F), AppColors.goldMid, lit)!
+                    .withValues(alpha: alpha * 0.9),
+                blurRadius: 7 + 10 * depth,
+              ),
+            ],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      canvas.save();
+      canvas.translate(pos.dx - tp.width / 2, pos.dy - tp.height / 2);
+      tp.paint(canvas, Offset.zero);
+      canvas.restore();
+    }
+
+    // ── 球心微光点：运转的数据核心 ──
+    final coreR = R * 0.12 * (0.8 + 0.2 * breathe);
+    canvas.drawCircle(
+      c,
+      coreR,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            Color.lerp(const Color(0x668296FF), AppColors.goldLight, lit)!
+                .withValues(alpha: 0.9),
+            Colors.transparent,
+          ],
+        ).createShader(Rect.fromCircle(center: c, radius: coreR * 2.4)),
+    );
+
+    // ── 涟漪（连接中/已连接）──
     if (busy || state == OrbState.connected) {
       final n = busy ? 3 : 1;
       for (var i = 0; i < n; i++) {
         final t = (ripple + i / n) % 1.0;
-        final rr = R * (0.62 + 0.62 * t);
-        final a = (busy ? 0.45 : 0.18) * (1 - t);
+        final rr = R * (0.86 + 0.55 * t);
+        final a = (busy ? 0.45 : 0.16) * (1 - t);
         canvas.drawCircle(
           c,
           rr,
@@ -321,49 +419,15 @@ class _DialPainter extends CustomPainter {
       }
     }
 
-    // 外轨
-    canvas.drawCircle(
-      c,
-      R - 4,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..color = const Color(0x338296FF),
-    );
-
-    // 刻度：60 格，已连接时按顺时针逐格点亮
-    const ticks = 60;
-    for (var i = 0; i < ticks; i++) {
-      final a = -math.pi / 2 + i * 2 * math.pi / ticks;
-      final major = i % 5 == 0;
-      final r1 = R - 14;
-      final r2 = r1 - (major ? 9 : 5);
-      final on = (i / ticks) < lit;
-      final shimmer = state == OrbState.connected
-          ? 0.5 + 0.5 * math.cos(a - slow * 2 * math.pi)
-          : 0.0;
-      final color = on
-          ? Color.lerp(AppColors.goldDeep, AppColors.goldLight, shimmer)!
-          : (err ? AppColors.danger.withValues(alpha: 0.35) : Colors.white.withValues(alpha: major ? 0.2 : 0.1));
-      canvas.drawLine(
-        c + Offset(math.cos(a), math.sin(a)) * r1,
-        c + Offset(math.cos(a), math.sin(a)) * r2,
-        Paint()
-          ..strokeWidth = major ? 2 : 1.2
-          ..strokeCap = StrokeCap.round
-          ..color = color,
-      );
-    }
-
-    final ringRect = Rect.fromCircle(center: c, radius: R - 4);
+    // ── 彗星弧（连接中）──
     if (busy) {
-      // 彗星弧
       final start = spin * 2 * math.pi;
+      final ringRect = Rect.fromCircle(center: c, radius: R * 1.06);
       final shader = SweepGradient(
         startAngle: 0,
         endAngle: 2 * math.pi,
         colors: [
-          accent.withValues(alpha: 0),
+          AppColors.goldDeep.withValues(alpha: 0),
           AppColors.goldDeep.withValues(alpha: 0.6),
           AppColors.goldLight,
         ],
@@ -381,8 +445,8 @@ class _DialPainter extends CustomPainter {
           ..strokeCap = StrokeCap.round
           ..strokeWidth = 3.2,
       );
-      // 彗星头
-      final head = c + Offset(math.cos(start), math.sin(start)) * (R - 4);
+      final head =
+          c + Offset(math.cos(start), math.sin(start)) * (R * 1.06);
       canvas.drawCircle(head, 4.5, Paint()..color = AppColors.goldLight);
       canvas.drawCircle(
         head,
@@ -391,42 +455,9 @@ class _DialPainter extends CustomPainter {
           ..color = AppColors.goldLight.withValues(alpha: 0.25)
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
       );
-    } else if (lit > 0.01) {
-      // 已连接：金色满环 + 流光
-      final shader = SweepGradient(
-        colors: const [
-          AppColors.goldDeep,
-          AppColors.goldLight,
-          Color(0xFFFFF1CC),
-          AppColors.goldMid,
-          AppColors.goldDeep,
-        ],
-        transform: GradientRotation(slow * 2 * math.pi),
-      ).createShader(ringRect);
-      canvas.drawArc(
-        ringRect,
-        -math.pi / 2,
-        2 * math.pi * lit,
-        false,
-        Paint()
-          ..shader = shader
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round
-          ..strokeWidth = 2.6,
-      );
-    } else {
-      // 空闲：两段对称短弧，随呼吸明暗
-      final p = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeWidth = 2.4
-        ..color = accent.withValues(alpha: 0.35 + 0.35 * breathe);
-      final rot = slow * 2 * math.pi;
-      canvas.drawArc(ringRect, rot - 0.35, 0.7, false, p);
-      canvas.drawArc(ringRect, rot + math.pi - 0.35, 0.7, false, p);
     }
   }
 
   @override
-  bool shouldRepaint(_DialPainter old) => true;
+  bool shouldRepaint(_CityGlobePainter old) => true;
 }
