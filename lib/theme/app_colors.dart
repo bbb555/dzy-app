@@ -44,6 +44,27 @@ class AppColors {
   static const Color warning = Color(0xFFFBBF24);
   static const Color danger = Color(0xFFFB7185);
 
+  // ── 运营商品牌色（v1.6.9 首页「当前真实网络」徽章） ──────
+  // 在深色底上提亮过的品牌色，保证通透感与可读性
+  static const Color carrierTelecom = Color(0xFF4C8DFF); // 中国电信 · 蓝
+  static const Color carrierUnicom = Color(0xFFFF5D6C); // 中国联通 · 红
+  static const Color carrierMobile = Color(0xFF2FD6C4); // 中国移动 · 青
+  static const Color carrierOther = Color(0xFF9AA6CF); // 其他 / 未识别
+
+  /// 运营商名（'电信'/'联通'/'移动'/'其他'/null）→ 品牌色
+  static Color carrier(String? name) {
+    switch (name) {
+      case '电信':
+        return carrierTelecom;
+      case '联通':
+        return carrierUnicom;
+      case '移动':
+        return carrierMobile;
+      default:
+        return carrierOther;
+    }
+  }
+
   // ── 渐变 ──────────────────────────────────────────────
   static const LinearGradient goldGradient = LinearGradient(
     colors: [goldLight, goldMid, goldShadow],
