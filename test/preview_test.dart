@@ -17,6 +17,8 @@ import '../lib/theme/app_colors.dart';
 import '../lib/theme/app_theme.dart';
 import '../lib/widgets/node_picker_sheet.dart';
 
+import 'pv_fonts.dart';
+
 Future<void> _loadFont() async {
   final f = File('assets/fonts/NotoSansSC-Regular.otf');
   if (!f.existsSync()) return;
@@ -92,6 +94,7 @@ List<ServerNode> _nodes() => [
     ];
 
 void main() {
+  setUpAll(() async { await loadPreviewFonts(); });
   setUpAll(_loadFont);
 
   testWidgets('preview home (首页·已连接)', (tester) async {
