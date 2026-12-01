@@ -63,7 +63,8 @@ enum InstallResult { started, needPermission, failed }
 /// 应用内更新：
 /// 1. 版本清单：官网 `/app/version.json`（域名同其他官网链接：远程配置 → 默认），
 ///    失败回退 GitHub latest release；
-/// 2. 启动 / 回前台自动检查（最多每 6 小时一次），「我的 / 关于」可手动检查；
+/// 2. 每次启动 / 回前台立即检查（不再节流；用户点过「稍后」的同一非强制版本
+///    24 小时内不弹），「我的 / 关于」可手动检查；
 /// 3. 应用内下载到 cache/updates（支持断点续传、已下载的同版本直接复用 —— 官网 /dl 每 IP 每小时限 10 次，
 ///    所以绝不自动重试），sha256 校验后交给系统安装器（用户需轻点一次「安装」，Android 不允许静默安装）。
 class UpdateService {
@@ -75,7 +76,6 @@ class UpdateService {
   static const String manifestPath = '/app/version.json';
   static const String githubLatest =
       'https://api.github.com/repos/bbb555/dzy-app/releases/latest';
-  static const Duration autoInterval = Duration(hours: 6);
 
   static const _kLastCheck = 'update_last_check';
   static const _kSnoozeVer = 'update_snooze_version';
@@ -109,25 +109,13 @@ class UpdateService {
   }
 
   // ───────────────────────── 检查 ─────────────────────────
-  /// 检查新版本。[manual]=false 时 6 小时内只查一次。没有新版本返回 null。
+  /// 每次启动 / 回前台都真实请求版本清单（不再半小时级节流）。
+  /// [manual]=false 时只受用户「稍后」的 24 小时防骚扰影响。没有新版本返回 null。
   /// 手动检查网络失败会抛 [UpdateException]（界面提示），自动检查失败静默返回 null。
   Future<AppUpdateInfo?> check({bool manual = false}) async {
     if (kIsWeb || !Platform.isAndroid) return null;
-    final prefs = await SharedPreferences.getInstance();
-    if (!manual) {
-      final last = prefs.getInt(_kLastCheck);
-      // 之前发现过强制更新且仍未更新：不节流，每次启动 / 回前台都提示
-      final forcedVer = prefs.getString(_kForceVer);
-      final forcedPending =
-          forcedVer != null && compareVersions(kAppVersion, forcedVer) < 0;
-      if (last != null && !forcedPending) {
-        final d = DateTime.now()
-            .difference(DateTime.fromMillisecondsSinceEpoch(last));
-        // 6 小时内已检查过：不再请求，也不重复弹窗（「我的」页仍显示新版本号）
-        if (!d.isNegative && d < autoInterval) return null;
-      }
-    }
-    await prefs.setInt(_kLastCheck, DateTime.now().millisecondsSinceEpoch);
+    await SharedPreferences.getInstance().setInt(
+        _kLastCheck, DateTime.now().millisecondsSinceEpoch);
 
     final abi = await _preferredAbi();
     AppUpdateInfo? info;
@@ -155,6 +143,7 @@ class UpdateService {
     }
 
     _cleanupOld(keepVersion: info.version);
+    final prefs = await SharedPreferences.getInstance();
     final newer = compareVersions(kAppVersion, info.version) < 0;
     available.value = newer ? info : null;
     if (newer && info.mustUpdate) {

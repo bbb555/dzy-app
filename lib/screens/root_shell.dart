@@ -172,8 +172,8 @@ class _RootShellState extends State<RootShell>
     // v1.3.0：轻量环境检测（只提示，不阻断），结果用于「我的」页安全提示与 TLS 固定失败策略
     SecurityMonitor.instance.signals();
     UsageService.instance.refresh();
-    // 启动后稍等再检查更新（最多每 6 小时一次），不打扰首屏
-    Future.delayed(const Duration(seconds: 4), () => _autoCheckUpdate());
+    // 启动后稍等再检查更新（每次启动都查，有新版本自动弹更新框），不打扰首屏
+    Future.delayed(const Duration(seconds: 2), () => _autoCheckUpdate());
   }
 
   /// 退出登录：先断开 VPN、停掉健康检查，再清空订阅 / 测速缓存与线路选择，避免下一个账号沿用
@@ -235,7 +235,7 @@ class _RootShellState extends State<RootShell>
     _health.setForeground(fg);
     _syncSubscriptionTimer();
     if (fg && !_isInitializing) {
-      // 回到前台：缓存过期则刷新订阅；检查更新（6 小时节流）
+      // 回到前台：缓存过期则刷新订阅；立即检查更新（有新版本自动弹更新框）
       _subscriptionService.refreshIfStale();
       _autoCheckUpdate();
       // v1.8.2：回前台立即复查连接健康（后台探测间隔已缩短到 60s，
