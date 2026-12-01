@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../theme/app_colors.dart';
+
 /// 首页深空背景：三处氛围光晕 + 90 颗固定星点。
 ///
 /// - 光晕：左上靛蓝、右下紫罗兰，连接态（lit=true）时底部浮起一层金色微光
@@ -256,7 +258,13 @@ class _GlobeNetworkPainter extends CustomPainter {
     // 2) 星点（先画，压在地图下面）
     _paintStars(canvas, size, t);
 
-    // 3) 点阵世界地图 + 数据弧线 + 城市节点
+    // 3) 断扫光带（v1.8.2：斜向扫描的金色光带，缓缓扫过大屏，科技感）
+    _paintScanBand(canvas, size, t);
+
+    // 4) 流星（v1.8.2：偶发划过，短促拖尾，点亮深空）
+    _paintMeteors(canvas, size, t);
+
+    // 5) 点阵世界地图 + 数据弧线 + 城市节点
     final mapW = math.min(w * 1.04, 780.0);
     final mapH = mapW * 0.5;
     final mapRect = Rect.fromLTWH(
@@ -275,12 +283,26 @@ class _GlobeNetworkPainter extends CustomPainter {
       canvas.translate(-roll * mapRect.width, 0);
       _paintMapDots(canvas, mapRect, t, 0);
       _paintArcs(canvas, mapRect, t, 0);
-      _paintCities(canvas, mapRect, t, 0);
+      _paintCities(canvas, mapRect, t, 0, label: !lit);
       canvas.translate(mapRect.width, 0);
       _paintMapDots(canvas, mapRect, t, 1);
-      _paintCities(canvas, mapRect, t, 1);
+      _paintCities(canvas, mapRect, t, 1, label: !lit);
       canvas.restore();
     }
+
+    // 6) 暗角（v1.8.2：四周压暗，聚焦中央舞台，画面更「透」）
+    final vg = Paint()
+      ..shader = RadialGradient(
+        colors: [
+          Colors.transparent,
+          Colors.transparent,
+          const Color(0x66000000),
+          const Color(0xB3000000),
+        ],
+        stops: const [0.0, 0.55, 0.85, 1.0],
+      ).createShader(Rect.fromCircle(
+          center: Offset(w * 0.5, h * 0.42), radius: math.max(w, h) * 0.72));
+    canvas.drawRect(Offset.zero & size, vg);
 
     canvas.restore();
   }
@@ -296,13 +318,87 @@ class _GlobeNetworkPainter extends CustomPainter {
     }
   }
 
+  // ── 断扫光带（v1.8.2）────────────────────────────────
+  void _paintScanBand(Canvas canvas, Size size, double t) {
+    final w = size.width;
+    // 一圈扫过 1.2 个屏宽，连接态更快更亮
+    final phase = (t * (lit ? 1.3 : 0.9)) % 1.0;
+    final bandW = w * 0.42;
+    final centerX = -bandW + phase * (w + bandW * 2);
+    // 斜 24°，三根渐隐渐显的金色光带组成「断扫」效果
+    final paint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [
+          Colors.transparent,
+          AppColors.goldLight.withValues(alpha: lit ? 0.16 : 0.08),
+          AppColors.goldLight.withValues(alpha: lit ? 0.26 : 0.13),
+          AppColors.goldLight.withValues(alpha: lit ? 0.10 : 0.05),
+          Colors.transparent,
+          AppColors.goldLight.withValues(alpha: lit ? 0.20 : 0.10),
+          Colors.transparent,
+          AppColors.goldLight.withValues(alpha: lit ? 0.14 : 0.07),
+          Colors.transparent,
+        ],
+        stops: const [
+          0.00, 0.10, 0.22, 0.34, 0.44, 0.56, 0.68, 0.82, 1.00
+        ],
+      ).createShader(Rect.fromLTWH(centerX - bandW, 0, bandW * 3.4, size.height));
+    canvas.save();
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.rotate(0.42); // 斜向
+    canvas.translate(-size.width / 2, -size.height / 2);
+    canvas.drawRect(
+        Rect.fromLTWH(centerX, -size.height * 0.6, bandW * 2.2,
+            size.height * 2.2),
+        paint);
+    canvas.restore();
+  }
+
+  // ── 流星（v1.8.2）────────────────────────────────────
+  void _paintMeteors(Canvas canvas, Size size, double t) {
+    // 一个周期内 3 颗、错峰划过（u 从 0→1 全程约 0.35 个周期 + 消隐等待）
+    for (var i = 0; i < 3; i++) {
+      final start = (i * 0.31 + (lit ? 0.12 : 0.0)) % 1.0;
+      var u = (t - start) % 1.0;
+      if (u < 0) u += 1;
+      if (u >= 0.24) continue; // 只在 0..0.24 窗口内可见
+      final k = u / 0.24; // 0→1
+      final x = size.width * (0.72 - 0.62 * k) + i * 7.0;
+      final y = size.height * (0.06 + 0.34 * k);
+      final len = size.width * 0.13;
+      final tailAlpha = (1 - k) * (lit ? 0.55 : 0.38);
+      final head = Offset(x, y);
+      final tail = Offset(x - len, y - len * 0.42);
+      canvas.drawLine(
+        tail,
+        head,
+        Paint()
+          ..strokeWidth = 1.4
+          ..strokeCap = StrokeCap.round
+          ..color = const Color(0xFFF5EFD9).withValues(alpha: tailAlpha),
+      );
+      // 头部亮点
+      canvas.drawCircle(
+        head,
+        1.5,
+        Paint()
+          ..color = const Color(0xFFFFFDF2)
+              .withValues(alpha: (1 - k) * 0.9),
+      );
+    }
+  }
+
   // ── 地图点阵 ───────────────────────────────────────────
   void _paintMapDots(Canvas canvas, Rect rect, double t, double shift) {
     final paint = Paint();
     final base = lit ? _goldSoft : _ink;
     final cycle = t * math.pi * 2;
-    for (var i = 0; i < _kMapDots.length; i++) {
-      final d = _kMapDots[i];
+    // v1.8.2：改用加密点阵（~470 点），大陆轮廓更密实
+    final dots = _kMapDotsDense;
+    for (var i = 0; i < dots.length; i++) {
+      final d = dots[i];
       // shift=0 主份；shift=1 为右侧无缝补份（画在 mapRect 右外侧，被 clip 收边）
       final x = d.dx + shift;
       final pos = Offset(
@@ -314,9 +410,12 @@ class _GlobeNetworkPainter extends CustomPainter {
           ((x - 0.5).abs() * 0.9 + (d.dy - 0.5).abs() * 0.7)
               .clamp(0.0, 0.9);
       final tw = 0.5 + 0.5 * math.sin(cycle * 0.6 + i * 1.7);
-      final a = (lit ? 0.34 : 0.22) * edge + 0.14 * tw * edge;
-      paint.color = base.withValues(alpha: a.clamp(0.03, 0.62));
-      canvas.drawCircle(pos, 1.05 + (i % 3) * 0.32, paint);
+      final a = (lit ? 0.30 : 0.19) * edge + 0.12 * tw * edge;
+      paint.color = base.withValues(alpha: a.clamp(0.03, 0.55));
+      // 噪点比海岸主点略小
+      final isCore = i % 5 == 0;
+      canvas.drawCircle(
+          pos, (isCore ? 1.15 : 0.85) + (i % 3) * 0.22, paint);
     }
   }
 
@@ -552,6 +651,23 @@ const List<Offset> _kMapDots = [
   Offset(0.2957, 0.7207),
   Offset(0.2911, 0.7856),
 ];
+
+/// v1.8.2：加密点阵——以真实海岸线 94 点为基础，每点周围生成 4 个固定噪点，
+/// 总 ~470 点，大陆轮廓更密实、更「高级」（构建期一次生成，逐帧零分配）。
+final List<Offset> _kMapDotsDense = () {
+  final rnd = math.Random(7);
+  final out = <Offset>[];
+  for (final d in _kMapDots) {
+    out.add(d);
+    for (var i = 0; i < 4; i++) {
+      out.add(Offset(
+        (d.dx + (rnd.nextDouble() - 0.5) * 0.03).clamp(0.0, 1.0),
+        (d.dy + (rnd.nextDouble() - 0.5) * 0.024).clamp(0.0, 1.0),
+      ));
+    }
+  }
+  return out;
+}();
 
 /// 重点城市节点（10 城：洲际枢纽 + 区域中心，含名称标签）
 const List<(String, Offset)> _kCities = [

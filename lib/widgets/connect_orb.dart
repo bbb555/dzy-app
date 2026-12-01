@@ -46,12 +46,26 @@ class _ConnectOrbState extends State<ConnectOrb> with TickerProviderStateMixin {
     vsync: this,
     duration: const Duration(seconds: 14),
   )..repeat();
+  /// v1.8.2：连接成功金光爆点（一次性 900ms）
+  late final AnimationController _burst = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+  /// v1.8.2：城市名打散转场（连接→满天星，断开→收拢回球，1250ms）
+  late final AnimationController _scatter = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1250),
+  );
   bool _pressed = false;
 
   @override
   void initState() {
     super.initState();
     _syncSpin();
+    // v1.8.2：初始即已连接（如页面恢复）时，城市名直接处于打散满天星态
+    if (widget.state == OrbState.connected) {
+      _scatter.value = 1.0;
+    }
   }
 
   @override
@@ -61,8 +75,15 @@ class _ConnectOrbState extends State<ConnectOrb> with TickerProviderStateMixin {
       _syncSpin();
       if (widget.state == OrbState.connected) {
         HapticFeedback.mediumImpact();
+        // v1.8.2：连上即触发金光爆点 + 城市名打散成满天星
+        _burst.forward(from: 0);
+        _scatter.forward(from: 0);
       } else if (widget.state == OrbState.error) {
         HapticFeedback.heavyImpact();
+        _scatter.reverse();
+      } else {
+        // 空闲/连接中：城市名收拢回球面
+        _scatter.reverse();
       }
     }
   }
@@ -81,6 +102,8 @@ class _ConnectOrbState extends State<ConnectOrb> with TickerProviderStateMixin {
     _ripple.dispose();
     _breathe.dispose();
     _slow.dispose();
+    _burst.dispose();
+    _scatter.dispose();
     super.dispose();
   }
 
@@ -115,7 +138,8 @@ class _ConnectOrbState extends State<ConnectOrb> with TickerProviderStateMixin {
             curve: DzMotion.emphasized,
             builder: (context, lit, _) {
               return AnimatedBuilder(
-                animation: Listenable.merge([_spin, _ripple, _breathe, _slow]),
+                animation: Listenable.merge(
+                    [_spin, _ripple, _breathe, _slow, _burst, _scatter]),
                 builder: (context, _) {
                   final b = Curves.easeInOutSine.transform(_breathe.value);
                   return Stack(
@@ -155,7 +179,10 @@ class _ConnectOrbState extends State<ConnectOrb> with TickerProviderStateMixin {
                           ripple: _ripple.value,
                           breathe: b,
                           slow: _slow.value,
+                          burst: _burst.value,
                           lit: lit,
+                          // v1.8.2：城市名打散进度（0=球面 1=满天星）
+                          scatter: _scatter.value,
                         ),
                       ),
                     ],
@@ -175,7 +202,9 @@ class _ConnectOrbState extends State<ConnectOrb> with TickerProviderStateMixin {
 class _CityGlobePainter extends CustomPainter {
   final double orbSize;
   final OrbState state;
-  final double spin, ripple, breathe, slow, lit;
+  final double spin, ripple, breathe, slow, burst, lit;
+  /// v1.8.2：城市名打散进度（0=聚在球面，1=散成满天星）
+  final double scatter;
 
   _CityGlobePainter({
     required this.orbSize,
@@ -184,7 +213,9 @@ class _CityGlobePainter extends CustomPainter {
     required this.ripple,
     required this.breathe,
     required this.slow,
+    required this.burst,
     required this.lit,
+    required this.scatter,
   });
 
   /// 城市名→经纬度（度）。为视觉均匀起见按斐波那契球面分布
@@ -204,51 +235,74 @@ class _CityGlobePainter extends CustomPainter {
     return (lat, lon);
   }
 
+  /// v1.8.2：打散后的星位——在城市画布内用黄金角螺旋均匀铺布
+  /// （16 个城市名铺满整块夜空，中心一圈留给能量核）
+  Offset _starPos(int i, Size size) {
+    final n = _kNames.length;
+    final ctr = size.center(Offset.zero);
+    final maxR = math.min(size.width, size.height) * 0.47;
+    final y = 1 - (i / (n - 1)) * 2; // -1..1
+    final r = maxR * math.sqrt(math.max(0.05, 1 - y * y));
+    final theta = i * 2.39996323;
+    return Offset(
+        ctr.dx + r * math.cos(theta) * 0.98, ctr.dy + r * 0.9 * math.sin(theta));
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final c = size.center(Offset.zero);
     final R = orbSize * 0.52;
     final busy = state == OrbState.connecting;
     final err = state == OrbState.error;
+    // v1.8.2：打散进度（缓动后 0..1）
+    final sc = Curves.easeOutCubic.transform(scatter.clamp(0.0, 1.0));
+    // 打散后球体整体淡出
+    final ballFade = 1 - Curves.easeInCubic.transform(sc);
+    // 全局星闪（驱动旋臂连线与拖尾呼吸）
+    final twinkleGlobal = 0.6 + 0.4 * math.sin(slow * 6 * math.pi);
 
     // ── 玻璃球体：深蓝径向渐变，透明底 + 高光 ──
-    final sphere = Rect.fromCircle(center: c, radius: R);
     canvas.drawCircle(
       c,
-      R,
+      R * (1 - 0.25 * sc),
       Paint()
         ..shader = RadialGradient(
           center: const Alignment(-0.3, -0.4),
           radius: 1.1,
           colors: [
-            Color.lerp(const Color(0xFF182A5E), const Color(0xFF3A5FA8), lit)!,
-            Color.lerp(const Color(0xFF0A1030), const Color(0xFF12305E), lit)!,
+            Color.lerp(const Color(0xFF182A5E), const Color(0xFF3A5FA8), lit)!
+                .withValues(alpha: ballFade),
+            Color.lerp(const Color(0xFF0A1030), const Color(0xFF12305E), lit)!
+                .withValues(alpha: ballFade),
           ],
-        ).createShader(sphere),
+        ).createShader(Rect.fromCircle(center: c, radius: R * 1.1)),
     );
     // 玻璃描边：未连接冷蓝、已连接金
     canvas.drawCircle(
       c,
-      R,
+      R * (1 - 0.25 * sc),
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2
         ..color = Color.lerp(
                 const Color(0x3D8296FF), const Color(0x99E8C987), lit)!
-            .withValues(alpha: 0.35 + 0.35 * breathe),
+            .withValues(alpha: (0.35 + 0.35 * breathe) * ballFade),
     );
     // 顶部玻璃高光
-    canvas.drawArc(
-      Rect.fromCircle(center: c, radius: R * 0.86),
-      -math.pi * 0.85,
-      math.pi * 0.7,
-      false,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeWidth = 3
-        ..color = Colors.white.withValues(alpha: 0.08 + 0.12 * lit),
-    );
+    if (ballFade > 0.02) {
+      canvas.drawArc(
+        Rect.fromCircle(center: c, radius: R * 0.86 * (1 - 0.2 * sc)),
+        -math.pi * 0.85,
+        math.pi * 0.7,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = 3
+          ..color = Colors.white
+              .withValues(alpha: (0.08 + 0.12 * lit) * ballFade),
+      );
+    }
 
     // ── 3D 投影：绕竖直轴自转 + 固定倾角 + 透视 ──
     final spinY = slow * 2 * math.pi * (busy ? 2.2 : 1.0) + spin * 2 * math.pi;
@@ -272,47 +326,74 @@ class _CityGlobePainter extends CustomPainter {
     }
 
     // ── 经纬网（淡蓝线，增强球体立体感）──
-    final gridPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.7
-      ..color = Color.lerp(
-          const Color(0x248296FF), const Color(0x3DE8C987), lit)!;
-    for (var la = -60.0; la <= 60.0; la += 30) {
-      final path = Path();
-      for (var lo = 0.0; lo <= 360.0; lo += 6) {
-        final p = project(la, lo);
-        // 背面（z<0）变淡
-        final a = (0.35 + 0.65 * (1 - (p.$3 + 1) / 2)) * 0.55;
-        gridPaint.color = Color.lerp(
-            const Color(0x248296FF), const Color(0x3DE8C987), lit)!
-            .withValues(alpha: a);
-        final sx = c.dx + p.$1 * R, sy = c.dy + p.$2 * R * 0.94;
-        if (lo == 0) {
-          path.moveTo(sx, sy);
-        } else {
-          path.lineTo(sx, sy);
-        }
-      }
-      canvas.drawPath(path, gridPaint);
+    // v1.8.2：修复深度渐变——旧代码把整圈装在一条 path 里，
+    // drawPath 用的是循环最后一次设的颜色 → 整条线同色、立体感全无。
+    // 改成逐段画线，每段按两端平均深度设置透明度，背面弱正面亮。
+    void drawGridSegment(double la1, double lo1, double la2, double lo2) {
+      final p1 = project(la1, lo1);
+      final p2 = project(la2, lo2);
+      final zAvg = (p1.$3 + p2.$3) / 2;
+      final alpha = ((0.75 - 0.6 * ((zAvg + 1) / 2)) * 0.55) * ballFade;
+      canvas.drawLine(
+        Offset(c.dx + p1.$1 * R, c.dy + p1.$2 * R * 0.94),
+        Offset(c.dx + p2.$1 * R, c.dy + p2.$2 * R * 0.94),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.7
+          ..color = Color.lerp(
+                  const Color(0x248296FF), const Color(0x3DE8C987), lit)!
+              .withValues(alpha: alpha),
+      );
     }
+
+    // 纬线（-60..60，步长 30）
+    for (var la = -60.0; la <= 60.0; la += 30) {
+      for (var lo = 0.0; lo < 360.0; lo += 6) {
+        drawGridSegment(la, lo, la, lo + 6);
+      }
+    }
+    // 经线（0..300，步长 60）
     for (var loN = 0; loN < 6; loN++) {
       final lo = loN * 60.0;
-      final path = Path();
-      for (var la = -90.0; la <= 90.0; la += 6) {
-        final p = project(la, lo);
-        final a =
-            (0.35 + 0.65 * (1 - (p.$3 + 1) / 2)) * 0.45;
-        gridPaint.color = Color.lerp(
-            const Color(0x208296FF), const Color(0x35E8C987), lit)!
-            .withValues(alpha: a);
-        final sx = c.dx + p.$1 * R, sy = c.dy + p.$2 * R * 0.94;
-        if (la == -90) {
-          path.moveTo(sx, sy);
+      for (var la = -90.0; la < 90.0; la += 6) {
+        drawGridSegment(la, lo, la + 6, lo);
+      }
+    }
+
+    // ── v1.8.2：星系旋臂连线（打散近完成时浮现，把满天星连成银河旋涡）──
+    final armT = Curves.easeOutCubic
+        .transform(((scatter - 0.5) / 0.5).clamp(0.0, 1.0));
+    if (armT > 0.02) {
+      final armPath = Path();
+      for (var k = 0; k < _kNames.length; k++) {
+        final sp = _starPos(k, size);
+        if (k == 0) {
+          armPath.moveTo(sp.dx, sp.dy);
         } else {
-          path.lineTo(sx, sy);
+          armPath.lineTo(sp.dx, sp.dy);
         }
       }
-      canvas.drawPath(path, gridPaint);
+      canvas.drawPath(
+        armPath,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.8
+          ..color = AppColors.goldMid
+              .withValues(alpha: 0.16 * armT * twinkleGlobal)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.6),
+      );
+      // 旋臂星点（沿连线的小光点，像银河）
+      for (var k = 0; k < _kNames.length; k++) {
+        final sp = _starPos(k, size);
+        canvas.drawCircle(
+          sp,
+          1.4,
+          Paint()
+            ..color = AppColors.goldLight
+                .withValues(alpha: 0.5 * armT)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2),
+        );
+      }
     }
 
     // ── 城市名：按 z 升序（背面先画、正面后画）。
@@ -332,8 +413,16 @@ class _CityGlobePainter extends CustomPainter {
     for (final (name, x, y, z, i) in pts) {
       final depth = (z + 1) / 2; // 0=正背面 … 1=正面对屏幕
       final pos = Offset(c.dx + x * R, c.dy + y * R * 0.94);
-      // 背面半球（含侧面）：只画一颗数据光点，不画文字
-      if (z < 0.2) {
+      // v1.8.2：打散目标——城市名下落到夜空星位（满天星）
+      final sfx = i.toInt() % _kNames.length;
+      final starPos = _starPos(sfx, size);
+      final scT = Curves.easeOutCubic.transform(
+          ((scatter * 1.35 - sfx * 0.045).clamp(0.0, 1.0)));
+      final scatterPos = Offset.lerp(pos, starPos, scT)!;
+      final isStar = scT > 0.03;
+
+      // 背面半球（含侧面）：球面态只画一颗数据光点，不画文字；打散态同样成星
+      if (z < 0.2 && !isStar) {
         final d2 = (z + 1) / 2;
         canvas.drawCircle(
           pos,
@@ -346,15 +435,36 @@ class _CityGlobePainter extends CustomPainter {
         continue;
       }
       final scale = 0.62 + 0.5 * depth; // 正面大、侧面小
+      // v1.8.2：真 3D 面宽压缩——文字横向按深度压窄（正面 1.0、侧面 0.35），
+      // 配合字号变化形成「缠绕在球面上」的透视感，而不是贴纸
+      final widthFactor = 0.35 + 0.65 * depth;
       final font = 9.0 + 7.5 * depth * scale; // 9..16px
       final gold = Color.lerp(AppColors.goldDeep, AppColors.goldLight, depth)!;
       final ink = Color.lerp(
           const Color(0xFF8FA0E0), const Color(0xFFE6ECFF), depth)!;
       final color = Color.lerp(ink, gold, lit)!;
       final alpha = 0.55 + 0.45 * depth;
+      // v1.8.2：打散成星后的字——小字 + 星光色 + 微微闪烁
+      final starFont = 6.2 + 2.0 * (((i * 0.618) % 1.0)); // 6.2..8.2px
+      final starAlpha = 0.65 + 0.3 * ((i * 0.317) % 1.0);
+      final twinkle =
+          0.75 + 0.25 * math.cos(slow * 4 * math.pi + i * 2.2);
+      final ts = isStar
+          ? Color.lerp(const Color(0xFFEDE6D2), AppColors.goldLight,
+              ((i * 0.437) % 1.0))!
+          : color;
       // 连接成功后额外加一道金色流光
       final shimmer = state == OrbState.connected
           ? 0.5 + 0.5 * math.cos(slow * 2 * math.pi - depth * 3)
+          : 0.0;
+      // v1.8.2：金光爆点扫过时文字瞬时增亮（先近后远，波浪式点亮）
+      final burstBoost = burst > 0
+          ? math.max(0.0, 1 - (depth - burst * 1.15).abs() * 2.2)
+          : 0.0;
+      // 打散态：爆点光波优先点亮刚散开的星
+      final starBurst = burst > 0
+          ? math.max(
+              0.0, 1 - (scT * 1.4 - burst * 1.3).abs() * 3.2)
           : 0.0;
       final tp = TextPainter(
         text: TextSpan(
@@ -362,17 +472,24 @@ class _CityGlobePainter extends CustomPainter {
           style: TextStyle(
             fontFamily: 'NotoSansSC',
             fontFamilyFallback: const ['NotoColorEmoji', 'NotoSansSC'],
-            fontSize: font,
+            fontSize: isStar ? starFont : font,
             fontWeight: FontWeight.w600,
-            letterSpacing: font * 0.06,
-            color: Color.lerp(color, AppColors.goldLight, shimmer * 0.6)!
-                .withValues(alpha: alpha),
+            letterSpacing: (isStar ? starFont : font) * 0.06,
+            color: Color.lerp(
+                    Color.lerp(ts, AppColors.goldLight,
+                        (shimmer + burstBoost + starBurst).clamp(0.0, 1.0))!,
+                    Colors.white,
+                    starBurst)!
+                .withValues(
+                    alpha: ((isStar ? starAlpha * twinkle : alpha) +
+                            (isStar ? starBurst * 0.5 : burstBoost * 0.45))
+                        .clamp(0.0, 1.0)),
             shadows: [
               Shadow(
                 color: Color.lerp(
                         const Color(0xAA05070F), AppColors.goldMid, lit)!
-                    .withValues(alpha: alpha * 0.9),
-                blurRadius: 7 + 10 * depth,
+                    .withValues(alpha: (isStar ? 0.75 : alpha) * 0.9),
+                blurRadius: isStar ? 3.5 : 7 + 10 * depth,
               ),
             ],
           ),
@@ -380,10 +497,42 @@ class _CityGlobePainter extends CustomPainter {
         textDirection: TextDirection.ltr,
         maxLines: 1,
       )..layout();
-      canvas.save();
-      canvas.translate(pos.dx - tp.width / 2, pos.dy - tp.height / 2);
-      tp.paint(canvas, Offset.zero);
-      canvas.restore();
+      // 打散态：先画星芒光点，再画小字；收拢态（scatterPos≈pos）画球面字
+      if (isStar) {
+        // v1.8.2：飞出拖尾光带——从球心沿城市名轨迹拉一条渐隐的金线
+        if (scT < 0.98 && scT > 0.05) {
+          final tailAlpha = (1 - scT) * 0.55 * twinkleGlobal;
+          canvas.drawLine(
+            c,
+            scatterPos,
+            Paint()
+              ..strokeWidth = 1.2 * (1 - scT * 0.6)
+              ..strokeCap = StrokeCap.round
+              ..color = AppColors.goldLight.withValues(alpha: tailAlpha)
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5),
+          );
+        }
+        final starR = 1.1 + 0.9 * ((i * 0.573) % 1.0);
+        canvas.drawCircle(
+          scatterPos,
+          starR,
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.28 * twinkle)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
+        );
+        canvas.save();
+        canvas.translate(
+            scatterPos.dx - tp.width / 2, scatterPos.dy - tp.height / 2);
+        tp.paint(canvas, Offset.zero);
+        canvas.restore();
+      } else {
+        canvas.save();
+        canvas.translate(pos.dx, pos.dy);
+        canvas.scale(widthFactor, 1.0);
+        canvas.translate(-tp.width / 2, -tp.height / 2);
+        tp.paint(canvas, Offset.zero);
+        canvas.restore();
+      }
     }
 
     // ── 球心微光点：运转的数据核心 ──
@@ -415,6 +564,62 @@ class _CityGlobePainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = busy ? 1.6 : 1.2
             ..color = AppColors.gold.withValues(alpha: a),
+        );
+      }
+    }
+
+    // ── 金光爆点（v1.8.2：连接成功的瞬间绽放）──
+    if (burst > 0 && burst < 1) {
+      final t = Curves.easeOutCubic.transform(burst);
+      // 1. 扩散光环：从球心冲出，渐宽渐淡
+      final ringR = R * (0.4 + 1.5 * t);
+      final ringAlpha = (1 - t) * 0.85;
+      canvas.drawCircle(
+        c,
+        ringR,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.5 * (1 - t * 0.7)
+          ..color = AppColors.goldLight.withValues(alpha: ringAlpha)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+      );
+      // 2. 第二圈柔和外晕
+      canvas.drawCircle(
+        c,
+        R * (0.3 + 1.8 * t),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 6 * (1 - t)
+          ..color = AppColors.gold.withValues(alpha: ringAlpha * 0.45)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12),
+      );
+      // 3. 中心金光球心（先爆亮再收敛）
+      final coreBoost = (1 - t);
+      canvas.drawCircle(
+        c,
+        R * 0.14 * (1 + 0.9 * coreBoost),
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              Colors.white.withValues(alpha: coreBoost * 0.95),
+              AppColors.goldLight.withValues(alpha: coreBoost * 0.6),
+              Colors.transparent,
+            ],
+          ).createShader(Rect.fromCircle(center: c, radius: R * 0.7)),
+      );
+      // 4. 八道金芒星爆（绕球心辐射）
+      for (var k = 0; k < 8; k++) {
+        final ang = k * math.pi / 4 + spin * 0.5;
+        final dir = Offset(math.cos(ang), math.sin(ang));
+        final inner = c + dir * (R * 0.25);
+        final outer = c + dir * (R * (0.45 + 1.05 * t));
+        canvas.drawLine(
+          inner,
+          outer,
+          Paint()
+            ..strokeWidth = 1.6 * (1 - t * 0.6)
+            ..strokeCap = StrokeCap.round
+            ..color = AppColors.goldLight.withValues(alpha: ringAlpha * 0.8),
         );
       }
     }

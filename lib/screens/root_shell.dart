@@ -10,6 +10,7 @@ import '../services/carrier_service.dart';
 import '../services/connection_supervisor.dart';
 import '../services/egress_probe.dart';
 import '../services/latency_test_service.dart';
+import '../services/traffic_speed_service.dart';
 import '../services/usage_service.dart';
 import '../services/daily_usage_service.dart';
 import '../security/security_monitor.dart';
@@ -91,10 +92,23 @@ class _RootShellState extends State<RootShell>
     sinceNetworkChange: () => _probeSupported
         ? V2rayService().sinceNetworkChange()
         : Future.value(null),
-    // v1.6.4：出网延迟持续 ≥1200ms 视为线路劣化，自动切换更快线路
+    // v1.8.2：延迟劣化判定改为「相对基线 + 跨周期 + 大流量豁免」——绝对阈值 1200ms
+    // 会把「新线路延迟高但稳定」误杀，也会在下载/看视频的高排队延迟下误切。
+    // 详见 connection_supervisor.dart 的 _effectiveSlowMs 与 slowCycleThreshold。
     slowLatencyMs: 1200,
+    // 连续 3 个检查周期（前台 45s×3 ≈ 2 分钟）都判慢才切换，瞬时抖动不再误切
+    slowCycleThreshold: 3,
+    // 延迟基线：本线路最近一次 TCP RTT。阈值 = max(1200, 基线×3)
+    latencyBaseline: () async =>
+        _activeNode == null ? null : LatencyCache.instance.get(_activeNode!),
+    // 大流量（>800KB/s 收发合计）时跳过慢速判定，只按通/不通判断
+    trafficBusy: _trafficBusy,
   );
   final FailoverBudget _failoverBudget = FailoverBudget();
+  // v1.8.2：连续 3 次健康检查通过 → 预算回满（见 _onHealthVerdict）
+  int _healthyStreak = 0;
+  // v1.8.2：预算耗尽后的连续硬失败计数——达 5 次（≈3-4 分钟完全不通）强制切换
+  int _hardFailStreak = 0;
   bool _supervising = false;
   ConnectionSupervisor? _supervisor;
 
@@ -224,6 +238,9 @@ class _RootShellState extends State<RootShell>
       // 回到前台：缓存过期则刷新订阅；检查更新（6 小时节流）
       _subscriptionService.refreshIfStale();
       _autoCheckUpdate();
+      // v1.8.2：回前台立即复查连接健康（后台探测间隔已缩短到 60s，
+      // 这里再 kick 一次让「刚切回来」的延迟劣化尽快被发现或排除）
+      if (_phase.online) _health.kick(delay: const Duration(seconds: 1));
     }
   }
 
@@ -459,6 +476,11 @@ class _RootShellState extends State<RootShell>
         probeLocal: _probeLocal,
         rank: _rankNodesByLatency,
         refreshNodes: () => _subscriptionService.refreshAfterConnectFailure(),
+        // v1.8.2：缩小重连力度——自动切换最多 2 个候选、手动 1 个。
+        // 配合健康预算重置（连续 3 次健康回满），让「自动切换」只发生在真劣化时，
+        // 而不是一抖动就连环重试 4 条线路把连接彻底打断。
+        maxAutoAttempts: 2,
+        manualRetries: 1,
         // 用户已取消：不再让流程里的进度文案覆盖「正在取消连接…」
         onPhase: (p, m) {
           if (!_cancelRequested) _setPhase(p, m);
@@ -684,6 +706,13 @@ class _RootShellState extends State<RootShell>
     if (!mounted || _supervising || _isConnecting) return;
     switch (v) {
       case HealthVerdict.healthy:
+        // v1.8.2：连续 3 次健康视为「线路已恢复稳定」——把自动切换预算回满，
+        // 避免旧预算（10 分钟 3 次）在长时间稳定后仍限制自动切换
+        _healthyStreak++;
+        if (_healthyStreak >= 3) {
+          _healthyStreak = 0;
+          _failoverBudget.reset();
+        }
         if (_phase == ConnPhase.degraded) {
           _setPhase(ConnPhase.connected,
               _activeName != null ? '已连接 $_activeName' : '已连接');
@@ -691,9 +720,11 @@ class _RootShellState extends State<RootShell>
         break;
       case HealthVerdict.offline:
         // 本机断网不是线路问题：不切换，等网络恢复
+        _healthyStreak = 0;
         _setPhase(ConnPhase.degraded, '手机网络不可用，网络恢复后自动继续');
         break;
       case HealthVerdict.unhealthy:
+        _healthyStreak = 0;
         _autoFailover();
         break;
       case HealthVerdict.skipped:
@@ -705,10 +736,26 @@ class _RootShellState extends State<RootShell>
   Future<void> _autoFailover() async {
     if (_isConnecting || _supervising) return;
     if (!_failoverBudget.tryUse()) {
+      // v1.8.2：预算耗尽后的「硬失败」额度——连续 5 次都完全不通
+      // （健康检查失败、浪费约 3-4 分钟）说明线路真的断透了，预算重置并强制切换一次
+      _hardFailStreak++;
+      if (_hardFailStreak >= 5) {
+        _hardFailStreak = 0;
+        _failoverBudget.reset();
+        _setPhase(ConnPhase.switching, '线路完全不通，正在强制切换…');
+        await _runConnect(
+          exclude: {if (_activeName != null) _activeName!},
+          switching: true,
+          newSession: false,
+        );
+        if (mounted) setState(() {});
+        return;
+      }
       _setPhase(ConnPhase.degraded, '线路不稳定，已多次自动切换，建议手动换一条线路');
       if (!_health.running) _health.start();
       return;
     }
+    _hardFailStreak = 0;
     _isConnecting = true;
     try {
       await _runConnect(
@@ -720,6 +767,14 @@ class _RootShellState extends State<RootShell>
       _isConnecting = false;
       if (mounted) setState(() {});
     }
+  }
+
+  /// v1.8.2：当前收发流量是否 >800KB/s（下载/看视频等大流量场景）。
+  /// 高吞吐下隧道排队延迟是正常现象，health 检查应跳过慢速判定，只按通/不通判断。
+  Future<bool> _trafficBusy() async {
+    final s = TrafficSpeedService.instance.sample.value;
+    if (s == null) return false;
+    return (s.up + s.down) > 800 * 1024;
   }
 
   Future<void> _disconnect() async {

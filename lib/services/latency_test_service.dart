@@ -157,8 +157,11 @@ class LatencyTestService {
     final cached =
         LatencyCache.instance.apply(nodes, maxAge: cacheMaxAge, onlyReachable: true);
     if (cached > 0) {
-      unawaited(testAll(nodes).catchError((_) {}));
-      return sortByLatency(nodes, videoFirst: videoFirst, carrier: carrier);
+      // v1.8.2：缓存命中时不全量后台重测（全量 16 并发 = 频繁扰动正在用的线路）。
+      // 只重测即将排前几位的候选（当前最优 + 紧随其后的 3 条），其余等缓存自然过期。
+      final ranked = sortByLatency(nodes, videoFirst: videoFirst, carrier: carrier);
+      unawaited(testAll(ranked.take(4).toList()).catchError((_) {}));
+      return ranked;
     }
 
     final sw = Stopwatch()..start();

@@ -73,6 +73,17 @@ class ServerNode {
   static int? _parseBandwidthMbps(String name) {
     if (name.isEmpty) return null;
     final s = name.toUpperCase();
+    // 2026-11-28+：节点名带「X实测NNNM」多段（如「电信实测102M / 联通实测80M /
+    // 移动实测91M」）时，主带宽取三家最大值，不偏向任何一家——识别不到运营商
+    // （carrier 为 null）时的回退排序用这份值，避免固定取第一家（电信）导致
+    // 移动/联通用户也按电信带宽挑节点。
+    var best = -1.0;
+    for (final m in RegExp(r'(?:电信|联通|移动|其他)实测\s*(\d+(?:\.\d+)?)\s*M')
+        .allMatches(s)) {
+      final v = double.tryParse(m.group(1)!);
+      if (v != null && v > best) best = v;
+    }
+    if (best >= 0.5) return best.round().clamp(1, 9999);
     // MB/s（字节每秒）→ Mbps：×8
     final byte = RegExp(r'(\d+(?:\.\d+)?)\s*MB/S').firstMatch(s);
     if (byte != null) {

@@ -312,11 +312,24 @@ class _HomeDashboardState extends State<HomeDashboard> {
                                 ),
                                 const SizedBox(width: 4),
                                 Flexible(
-                                  child: Text(
-                                    _headline,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: DzText.title.copyWith(fontSize: compact ? 18 : 22),
+                                  child: ShaderMask(
+                                    shaderCallback: (bounds) => LinearGradient(
+                                      colors: [
+                                        AppColors.goldLight,
+                                        Colors.white,
+                                        AppColors.goldDeep,
+                                      ],
+                                      stops: const [0.0, 0.5, 1.0],
+                                    ).createShader(bounds),
+                                    blendMode: BlendMode.srcATop,
+                                    child: Text(
+                                      _headline,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: DzText.title.copyWith(
+                                          fontSize: compact ? 19 : 26,
+                                          color: Colors.white),
+                                    ),
                                   ),
                                 ),
                               ],
@@ -883,43 +896,42 @@ class _HomeDashboardState extends State<HomeDashboard> {
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
-              children: [
-                _OverviewTile(
-                  icon: Icons.data_usage_rounded,
-                  label: '累计用量',
-                  value: formatBytes(total),
-                  // v1.6.9：运营商已移到光球下方徽章，这里改显示上下行明细
-                  sub: total > 0
-                      ? '↑${formatBytes(u.totalUp)} ↓${formatBytes(u.totalDown)}'
-                      : null,
-                ),
-                const SizedBox(width: 10),
-                _OverviewTile(
-                  icon: Icons.timer_outlined,
-                  label: '本次在线',
-                  value: connected ? _fmtDur(dur) : '--:--',
-                ),
-              ],
+            // v1.8.2：首格跨列大卡（累计用量，高 84、数字 22）
+            _OverviewTile(
+              icon: Icons.data_usage_rounded,
+              label: '累计用量',
+              value: formatBytes(total),
+              wide: true,
+              sub: total > 0
+                  ? '↑${formatBytes(u.totalUp)} ↓${formatBytes(u.totalDown)}'
+                  : '隧道流量明细',
             ),
             const SizedBox(height: 6),
             Row(
               children: [
                 _OverviewTile(
+                  icon: Icons.timer_outlined,
+                  label: '本次在线',
+                  value: connected ? _fmtDur(dur) : '--:--',
+                ),
+                const SizedBox(width: 10),
+                _OverviewTile(
                   icon: Icons.router_outlined,
                   label: '当前线路',
                   value: widget.nodeName ?? '自动优选',
                 ),
-                const SizedBox(width: 10),
-                _OverviewTile(
-                  icon: Icons.speed_rounded,
-                  label: live != null ? '线路延迟' : '入口延迟',
-                  value: lat != null ? '$lat ms' : '--',
-                  sub: (live != null && entry != null)
-                      ? '入口 $entry ms'
-                      : (live != null ? '真实出网' : null),
-                ),
               ],
+            ),
+            const SizedBox(height: 6),
+            // v1.8.2：线路延迟跨列宽条，副行展示入口/真实出网双源
+            _OverviewTile(
+              icon: Icons.speed_rounded,
+              label: live != null ? '线路延迟' : '入口延迟',
+              value: lat != null ? '$lat ms' : '--',
+              wide: true,
+              sub: live != null
+                  ? (entry != null ? '入口 $entry ms · 真实出网' : '真实出网探测值')
+                  : null,
             ),
           ],
         );
@@ -1530,6 +1542,11 @@ class _OrbHaloState extends State<_OrbHalo>
       child: Stack(
         alignment: Alignment.center,
         children: [
+          // v1.8.2：舞台光（球下倒影 + 锥形光束），连接态点亮
+          CustomPaint(
+            size: Size(widget.size * haloR, widget.size * haloR),
+            painter: _GodRaysPainter(lit: connected),
+          ),
           if (connected)
             Container(
               width: widget.size * 1.38,
@@ -1596,22 +1613,105 @@ class _HaloArcPainter extends CustomPainter {
   @override
   bool shouldRepaint(_HaloArcPainter old) => old.lit != lit;
 }
+
+/// v1.8.2：舞台光——球下倒影 + 五束锥形光束（连接态点亮、更宽更亮）
+class _GodRaysPainter extends CustomPainter {
+  final bool lit;
+  _GodRaysPainter({required this.lit});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final cx = w / 2;
+    // 光束从球心下方一点向四周锥形展开
+    final sourceY = h * 0.56;
+    final base = lit ? 0.20 : 0.10;
+    final spread = lit ? 0.30 : 0.24;
+    const points = 5;
+    for (int i = 0; i < points; i++) {
+      final t = i / (points - 1); // 0..1
+      final angle = -math.pi * 0.5 + (t - 0.5) * 2 * spread; // 扇形中心角
+      final half = 3.0 * math.pi / 180.0; // 每束 6°
+      final len = h * (lit ? 0.72 : 0.58);
+      final dir = Offset(math.cos(angle), math.sin(angle));
+      final p1 = Offset(cx, sourceY) + dir * len;
+      final a1 = angle - half, a2 = angle + half;
+      final e1 = Offset(cx, sourceY) +
+          Offset(math.cos(a1), math.sin(a1)) * (len * 0.9);
+      final e2 = Offset(cx, sourceY) +
+          Offset(math.cos(a2), math.sin(a2)) * (len * 0.9);
+      final path = Path()
+        ..moveTo(cx, sourceY)
+        ..lineTo(e1.dx, e1.dy)
+        ..lineTo(p1.dx + (e2.dx - e1.dx) * 0.5, e2.dy)
+        ..lineTo(e2.dx, e2.dy)
+        ..close();
+      final grad = LinearGradient(
+        begin: Alignment(0, 1),
+        end: Alignment(0, -1),
+        colors: [
+          const Color(0x00F2D9A0),
+          lit ? const Color(0x66F2D9A0) : const Color(0x33E8C987),
+          const Color(0x00F2D9A0),
+        ],
+      ).createShader(Rect.fromCircle(
+          center: Offset(cx, sourceY), radius: len));
+      canvas.drawPath(path, Paint()..shader = grad);
+    }
+    // 倒影：球下方椭圆光斑
+    final floorH = h * (lit ? 0.30 : 0.22);
+    final floorW = w * (lit ? 0.78 : 0.60);
+    final floorY = h * (lit ? 0.86 : 0.84);
+    final fl = Rect.fromCenter(
+        center: Offset(cx, floorY), width: floorW, height: floorH);
+    final fGrad = RadialGradient(
+      colors: [
+        lit ? const Color(0x59F2D9A0) : const Color(0x2EE8C987),
+        const Color(0x14FFFFFF),
+        const Color(0x00FFFFFF),
+      ],
+      stops: const [0.0, 0.45, 1.0],
+    ).createShader(fl);
+    canvas.drawOval(
+        fl,
+        Paint()
+          ..shader = fGrad
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 18));
+  }
+
+  @override
+  bool shouldRepaint(_GodRaysPainter old) => old.lit != lit;
+}
+
 /// 概览小卡：图标 + 标签 + 数值（深空玻璃质感）
 class _OverviewTile extends StatelessWidget {
   final IconData icon;
   final String label;
   final String value;
   final String? sub;
+  /// v1.8.2：true = 跨列大卡（不包 Expanded，独占整行）
+  final bool wide;
+  /// v1.8.2：纵跨列大卡时覆盖最小高度（默认 84）
+  final double? height;
+  /// v1.8.2：跨列大卡数值字号（默认 22）
+  final double? valueSize;
   const _OverviewTile(
-      {required this.icon, required this.label, required this.value, this.sub});
+      {required this.icon,
+      required this.label,
+      required this.value,
+      this.sub,
+      this.wide = false,
+      this.height,
+      this.valueSize});
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        // v1.6.9：四张小卡统一最小高度，避免「线路延迟」带 sub 行时比其它卡高
-        constraints: const BoxConstraints(minHeight: 62),
+    final Widget card = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        // v1.6.9：小卡统一最小高度，避免「线路延迟」带 sub 行时比其它卡高
+        // v1.8.2：跨列大卡最小高度升高到 84
+        constraints: BoxConstraints(minHeight: height ?? (wide ? 84 : 62)),
         decoration: BoxDecoration(
           color: const Color(0x12FFFFFF),
           borderRadius: BorderRadius.circular(14),
@@ -1619,7 +1719,7 @@ class _OverviewTile extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Icon(icon, size: 16, color: AppColors.goldLight),
+            Icon(icon, size: wide ? 20 : 16, color: AppColors.goldLight),
             const SizedBox(width: 8),
             Expanded(
               child: Column(
@@ -1627,7 +1727,7 @@ class _OverviewTile extends StatelessWidget {
                 children: [
                   Text(label,
                       style: DzText.caption.copyWith(
-                          fontSize: 10.5,
+                          fontSize: wide ? 11.5 : 10.5,
                           color: AppColors.textTertiary,
                           letterSpacing: 0.5)),
                   const SizedBox(height: 2),
@@ -1637,7 +1737,8 @@ class _OverviewTile extends StatelessWidget {
                     child: Text(value,
                         maxLines: 1,
                         style: DzText.metric.copyWith(
-                            fontSize: 14, color: AppColors.textPrimary)),
+                            fontSize: valueSize ?? (wide ? 22 : 14),
+                            color: AppColors.textPrimary)),
                   ),
                   if (sub != null) ...[
                     const SizedBox(height: 2),
@@ -1652,7 +1753,8 @@ class _OverviewTile extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
+      );
+
+    return wide ? card : Expanded(child: card);
   }
 }

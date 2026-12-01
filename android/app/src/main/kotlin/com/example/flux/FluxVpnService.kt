@@ -89,7 +89,7 @@ class FluxVpnService : VpnService() {
         const val ACTION_STOP = "com.example.flux.VPN_STOP"
         private const val VPN_ADDRESS = "10.0.0.2"
         private const val VPN_ROUTE = "0.0.0.0"
-        private const val VPN_MTU = 1450  // 移动网络下适当提高 MTU，减少分片提升吞吐
+        private const val VPN_MTU = 1400  // v1.8.2：1450→1400，减少移动网络分片重传，缓解掉速
         private const val SOCKS_PROXY_HOST = "127.0.0.1"
         private const val SOCKS_PROXY_PORT = 10808
         private const val VPN_ADDRESS_V6 = "fd00:1:fd00:1::2"
@@ -465,7 +465,7 @@ class TProxyService(
         private const val TAG = "Flux"
         private const val SOCKS_PROXY_HOST = "127.0.0.1"
         private const val SOCKS_PROXY_PORT = 10808
-        private const val TUN_MTU = 1450
+        private const val TUN_MTU = 1400  // v1.8.2：与 VPN MTU 同步降到 1400
         private const val TUN_IPV4 = "10.0.0.2"
         private const val TUN_IPV6 = "fd00:1:fd00:1::2"
         

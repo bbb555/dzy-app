@@ -1093,7 +1093,13 @@ class MainActivity : FlutterActivity() {
         }
         
         // 6.2 DNS Loop Break
-        rules.put(JSONObject().put("type", "field").put("outboundTag", "direct").put("ip", org.json.JSONArray().put("8.8.8.8").put("1.1.1.1")))
+        // v1.8.2：只让国内 DNS（AliDNS/腾讯）直连防循环；8.8.8.8/1.1.1.1 不再 direct——
+        // 国外域名走隧道内解析，避免运营商污染/劫持导致解析出坏 IP 后连不上
+        rules.put(JSONObject().put("type", "field").put("outboundTag", "direct").put("ip", org.json.JSONArray().put("223.5.5.5").put("119.29.29.29")))
+
+        // 6.2.1 QUIC block（v1.8.2）
+        // 运营商对 QUIC(UDP/443) 普遍 QoS 限速且易重传抖动；强制回退 TCP 更稳
+        rules.put(JSONObject().put("type", "field").put("outboundTag", "block").put("network", "udp").put("port", 443))
         
         // 6.3 Mode Handling
         if (routingMode == "global") {

@@ -168,14 +168,22 @@ class ConnectionSupervisor {
         out.add(ConnectAttempt(manual, manual: true));
       }
     }
-    final rest = ranked.where((n) => !identical(n, manual)).toList();
+    final rest = ranked
+        .where((n) => !NodeLabel.same(n.name, manual?.name ?? ''))
+        .toList();
     bool isExcluded(ServerNode n) =>
         exclude.any((e) => NodeLabel.same(e, n.name));
-    // 稳定排序：被排除的放到最后，其余保持延迟顺序（候选来自全部线路，而不是列表里展示的那几条）
-    final preferred = rest.where((n) => !isExcluded(n));
-    final excluded = rest.where(isExcluded);
-    out.addAll(
-        [...preferred, ...excluded].take(maxFallback).map((n) => ConnectAttempt(n)));
+    // v1.8.2：失败线路不进候选；若剩余可用的不足 2 条，才把它放回兜底
+    // （避免「只剩一条好线路」时宁可断网也不试最近的坏线路）
+    final preferred = rest.where((n) => !isExcluded(n)).toList();
+    if (preferred.length >= 2) {
+      out.addAll(preferred.take(maxFallback).map((n) => ConnectAttempt(n)));
+    } else {
+      final excluded = rest.where(isExcluded);
+      out.addAll([...preferred, ...excluded]
+          .take(maxFallback)
+          .map((n) => ConnectAttempt(n)));
+    }
     return out;
   }
 
@@ -429,12 +437,15 @@ class HealthMonitor {
     required this.onVerdict,
     this.sinceNetworkChange,
     this.interval = const Duration(seconds: 45),
-    this.backgroundInterval = const Duration(seconds: 120),
+    this.backgroundInterval = const Duration(seconds: 60),
     this.recoverInterval = const Duration(seconds: 10),
     this.recheckDelay = const Duration(seconds: 6),
     this.handoverGrace = const Duration(seconds: 20),
     this.failThreshold = 2,
     this.slowLatencyMs = 0,
+    this.slowCycleThreshold = 1,
+    this.latencyBaseline,
+    this.trafficBusy,
   });
 
   final Future<ProbeResult> Function() probeEgress;
@@ -460,6 +471,18 @@ class HealthMonitor {
   /// 0 = 关闭（只按「通/不通」判定，1.6.3 及以前的行为）。
   final int slowLatencyMs;
 
+  /// v1.8.2：慢速劣化须连续 N 个检查周期都判慢才算（默认 1 保持旧行为；配 3 = 约 2 分钟）。
+  /// 只用一组探测判断「正在大流量下载」会导致误切，跨周期判据让瞬时抖动不触发切换。
+  final int slowCycleThreshold;
+
+  /// v1.8.2：当前线路的延迟基线（直连 TCP RTT 之类的稳定量）。非空且 > 20ms 时，
+  /// 慢速阈值取 max([slowLatencyMs], baseline×3)——新线路延迟高但稳定不会被误杀。
+  final Future<int?> Function()? latencyBaseline;
+
+  /// v1.8.2：当前是否有大流量（下载/看视频）。true 时跳过慢速判定（高吞吐下隧道排队延迟
+  /// 是正常现象，不是线路劣化），只按通/不通判断。
+  final Future<bool> Function()? trafficBusy;
+
   HealthVerdict? _last;
   HealthVerdict? get lastVerdict => _last;
 
@@ -468,6 +491,9 @@ class HealthMonitor {
   bool _checking = false;
   bool foreground = true;
   int _gen = 0;
+
+  /// v1.8.2：跨周期的慢速累计（每周期最多 +1，健康就清零）
+  int _slowCycles = 0;
 
   bool get running => _running;
 
@@ -532,16 +558,40 @@ class HealthMonitor {
       return v;
     }
 
+    // v1.8.2：本轮有效慢速阈值——大流量期间跳过慢速判定，只按通/不通
+    final effSlow = await _effectiveSlowMs();
+    if (g != _gen) return HealthVerdict.skipped;
+
+    // v1.8.2：跨周期慢速判定。整轮探测都因「慢」而失败的 info：
+    // 阈值为 null 表示本轮不做慢速判定，则退化为通/不通判断
+    var slowPending = effSlow != null;
+
     try {
       for (var i = 0; i < failThreshold; i++) {
         final r = await probeEgress();
         if (g != _gen) return HealthVerdict.skipped;
         // v1.6.4：延迟劣化判定——探测「通」但延迟 ≥ 阈值也算一次不健康
         // （连接成功后延迟从几十涨到几百几千 = 线路劣化，不能只等它彻底断开才换线）
-        final slow = slowLatencyMs > 0 && r.ok && r.ms != null && r.ms! >= slowLatencyMs;
-        if (r.ok && !slow) return done(HealthVerdict.healthy);
+        // v1.8.2：阈值改成相对基线（max(原阈值, 基线×3)），慢速须跨周期累计
+        final slow = effSlow != null && r.ok && r.ms != null && r.ms! >= effSlow;
+        if (r.ok && !slow) {
+          // 健康：清零跨周期计数
+          _slowCycles = 0;
+          return done(HealthVerdict.healthy);
+        }
         if (i < failThreshold - 1) await Future.delayed(recheckDelay);
         if (g != _gen) return HealthVerdict.skipped;
+      }
+      // 整个 failThreshold 循环内没得到一次「通且不慢」：
+      // 若全部是「通但慢」（slowPending 一直成立），则本轮计入慢速周期，
+      // 达到 slowCycleThreshold 个周期才判 unhealthy；否则按不通处理
+      if (slowPending && _slowCycles < slowCycleThreshold) {
+        _slowCycles++;
+        // 慢速但未达跨周期阈值：不拆线，只降权（跟随 next 周期再判）
+        // 返回 healthy 让 budget 不消耗、也不触发切换，
+        // 但主动缩小下次检查间隔，尽快再探一次
+        _schedule(recoverInterval);
+        return done(HealthVerdict.healthy);
       }
       // Wi-Fi ↔ 移动数据切换刚发生：先等网络稳定（宽限期内最多再等一次）再复查，避免误判线路坏了而切换
       final since = await _sinceChange();
@@ -553,16 +603,47 @@ class HealthMonitor {
         if (g != _gen) return HealthVerdict.skipped;
         final r = await probeEgress();
         if (g != _gen) return HealthVerdict.skipped;
-        final slow2 = slowLatencyMs > 0 && r.ok && r.ms != null && r.ms! >= slowLatencyMs;
-        if (r.ok && !slow2) return done(HealthVerdict.healthy);
+        final slow2 = effSlow != null && r.ok && r.ms != null && r.ms! >= effSlow;
+        if (r.ok && !slow2) {
+          _slowCycles = 0;
+          return done(HealthVerdict.healthy);
+        }
         // 宽限期内即使本机网络正常也不切线路：报「网络不稳定」，[recoverInterval] 后再查
         return done(HealthVerdict.offline);
       }
       final local = await probeLocal();
       if (g != _gen) return HealthVerdict.skipped;
-      return done(local.ok ? HealthVerdict.unhealthy : HealthVerdict.offline);
+      // v1.8.2：已判慢速周期达阈值才消耗预算切换；纯不通（local 也 ok）仍走 unhealthy
+      final verdict = (slowPending && _slowCycles >= slowCycleThreshold)
+          ? HealthVerdict.unhealthy
+          : (local.ok ? HealthVerdict.unhealthy : HealthVerdict.offline);
+      return done(verdict);
     } finally {
       _checking = false;
     }
+  }
+
+  /// v1.8.2：计算本轮慢速阈值。返回 null 表示本轮不做慢速判定。
+  /// - 大流量（下载/看视频）期间：null（高吞吐排队延迟是正常现象）
+  /// - 有延迟基线且 > 20ms：max(slowLatencyMs, baseline×3)——线路品质不同，
+  ///   新线路延迟高但稳定不应被绝对阈值误杀
+  Future<int?> _effectiveSlowMs() async {
+    if (slowLatencyMs <= 0) return null;
+    if (trafficBusy != null) {
+      try {
+        if (await trafficBusy!()) return null;
+      } catch (_) {}
+    }
+    var baseline = 0;
+    if (latencyBaseline != null) {
+      try {
+        baseline = await latencyBaseline!() ?? 0;
+      } catch (_) {}
+    }
+    if (baseline > 20) {
+      final b = baseline * 3;
+      return b > slowLatencyMs ? b : slowLatencyMs;
+    }
+    return slowLatencyMs;
   }
 }
