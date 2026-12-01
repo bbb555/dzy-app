@@ -101,7 +101,7 @@ void main() {
     _setPhone(tester);
     await tester.pumpWidget(MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.dark(),
+      theme: pvTheme(AppTheme.dark()),
       home: Scaffold(
         backgroundColor: AppColors.background,
         body: HomeDashboard(
@@ -133,7 +133,7 @@ void main() {
     _setPhone(tester);
     await tester.pumpWidget(MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.dark(),
+      theme: pvTheme(AppTheme.dark()),
       home: Scaffold(
         backgroundColor: AppColors.background,
         body: HomeDashboard(
@@ -165,7 +165,7 @@ void main() {
     _setPhone(tester);
     await tester.pumpWidget(MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.dark(),
+      theme: pvTheme(AppTheme.dark()),
       home: Scaffold(
         backgroundColor: AppColors.background,
         body: HomeDashboard(
@@ -199,7 +199,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.dark(),
+      theme: pvTheme(AppTheme.dark()),
       home: Scaffold(
         backgroundColor: AppColors.background,
         body: SizedBox(
@@ -227,7 +227,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.dark(),
+      theme: pvTheme(AppTheme.dark()),
       home: Scaffold(
         backgroundColor: AppColors.background,
         body: SizedBox(
@@ -271,7 +271,7 @@ void main() {
     });
     await tester.pumpWidget(MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.dark(),
+      theme: pvTheme(AppTheme.dark()),
       home: const TrafficStatsScreen(),
     ));
     await tester.pump(const Duration(milliseconds: 400));

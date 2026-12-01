@@ -252,9 +252,9 @@ class _HomeDashboardState extends State<HomeDashboard> {
         final avail = box.maxHeight - top - 10 - bottomReserve;
         // 光球随宽度与可用高度自适应：一屏看全优先，光球不过大（队长要求）
         final orb = math
-            .min(box.maxWidth * 0.44, avail * (compact ? 0.18 : 0.24))
-            .clamp(compact ? 96.0 : 118.0, 128.0);
-        final gap = compact ? 5.0 : 16.0;
+            .min(box.maxWidth * 0.40, avail * (compact ? 0.185 : 0.24))
+            .clamp(compact ? 84.0 : 112.0, compact ? 108.0 : 122.0);
+        final gap = compact ? 5.0 : 10.0;
         return SingleChildScrollView(
           physics: const BouncingScrollPhysics(),
           padding: EdgeInsets.fromLTRB(
@@ -327,7 +327,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: DzText.title.copyWith(
-                                          fontSize: compact ? 19 : 26,
+                                          fontSize: compact ? 18 : 24,
                                           color: Colors.white),
                                     ),
                                   ),
@@ -498,7 +498,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
                     SizedBox(height: gap),
                     // ── 当前线路 ──
                     Entrance(delayMs: 260, child: _buildNodeCard(compact)),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Entrance(delayMs: 340, child: _buildInfoRow()),
                   ],
                 ),
@@ -538,7 +538,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
     return GlassCard(
       onTap: widget.onOpenNodes,
       gold: widget.isConnected,
-      padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
+      padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
       child: Row(
         children: [
           _Monogram(text: hasNode ? name : '智', lit: widget.isConnected),
@@ -906,7 +906,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
                   ? '↑${formatBytes(u.totalUp)} ↓${formatBytes(u.totalDown)}'
                   : '隧道流量明细',
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             Row(
               children: [
                 _OverviewTile(
@@ -914,7 +914,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
                   label: '本次在线',
                   value: connected ? _fmtDur(dur) : '--:--',
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 _OverviewTile(
                   icon: Icons.router_outlined,
                   label: '当前线路',
@@ -922,7 +922,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             // v1.8.2：线路延迟跨列宽条，副行展示入口/真实出网双源
             _OverviewTile(
               icon: Icons.speed_rounded,
@@ -1141,30 +1141,30 @@ class _MiniTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return GlassCard(
       onTap: onTap,
-      padding: const EdgeInsets.fromLTRB(12, 7, 12, 7),
+      padding: const EdgeInsets.fromLTRB(10, 5, 10, 5),
       radius: DzRadius.md,
       child: Row(
         children: [
           Container(
-            width: 30,
-            height: 30,
+            width: 24,
+            height: 24,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(8),
               color: AppColors.gold.withValues(alpha: 0.1),
             ),
-            child: Icon(icon, size: 16, color: AppColors.gold),
+            child: Icon(icon, size: 14, color: AppColors.gold),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 7),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, style: DzText.caption.copyWith(fontSize: 11)),
-                const SizedBox(height: 2),
+                Text(label, style: DzText.caption.copyWith(fontSize: 10.5)),
+                const SizedBox(height: 1),
                 Text(value,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: DzText.headline.copyWith(fontSize: 14)),
+                    style: DzText.headline.copyWith(fontSize: 13)),
               ],
             ),
           ),
@@ -1708,10 +1708,10 @@ class _OverviewTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Widget card = Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         // v1.6.9：小卡统一最小高度，避免「线路延迟」带 sub 行时比其它卡高
         // v1.8.2：跨列大卡最小高度升高到 84
-        constraints: BoxConstraints(minHeight: height ?? (wide ? 84 : 62)),
+        constraints: BoxConstraints(minHeight: height ?? (wide ? 48 : 44)),
         decoration: BoxDecoration(
           color: const Color(0x12FFFFFF),
           borderRadius: BorderRadius.circular(14),
@@ -1737,7 +1737,7 @@ class _OverviewTile extends StatelessWidget {
                     child: Text(value,
                         maxLines: 1,
                         style: DzText.metric.copyWith(
-                            fontSize: valueSize ?? (wide ? 22 : 14),
+                            fontSize: valueSize ?? (wide ? 18 : 14),
                             color: AppColors.textPrimary)),
                   ),
                   if (sub != null) ...[

@@ -258,9 +258,6 @@ class _GlobeNetworkPainter extends CustomPainter {
     // 2) 星点（先画，压在地图下面）
     _paintStars(canvas, size, t);
 
-    // 3) 断扫光带（v1.8.2：斜向扫描的金色光带，缓缓扫过大屏，科技感）
-    _paintScanBand(canvas, size, t);
-
     // 4) 流星（v1.8.2：偶发划过，短促拖尾，点亮深空）
     _paintMeteors(canvas, size, t);
 
@@ -318,43 +315,7 @@ class _GlobeNetworkPainter extends CustomPainter {
     }
   }
 
-  // ── 断扫光带（v1.8.2）────────────────────────────────
-  void _paintScanBand(Canvas canvas, Size size, double t) {
-    final w = size.width;
-    // 一圈扫过 1.2 个屏宽，连接态更快更亮
-    final phase = (t * (lit ? 1.3 : 0.9)) % 1.0;
-    final bandW = w * 0.42;
-    final centerX = -bandW + phase * (w + bandW * 2);
-    // 斜 24°，三根渐隐渐显的金色光带组成「断扫」效果
-    final paint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.centerLeft,
-        end: Alignment.centerRight,
-        colors: [
-          Colors.transparent,
-          AppColors.goldLight.withValues(alpha: lit ? 0.16 : 0.08),
-          AppColors.goldLight.withValues(alpha: lit ? 0.26 : 0.13),
-          AppColors.goldLight.withValues(alpha: lit ? 0.10 : 0.05),
-          Colors.transparent,
-          AppColors.goldLight.withValues(alpha: lit ? 0.20 : 0.10),
-          Colors.transparent,
-          AppColors.goldLight.withValues(alpha: lit ? 0.14 : 0.07),
-          Colors.transparent,
-        ],
-        stops: const [
-          0.00, 0.10, 0.22, 0.34, 0.44, 0.56, 0.68, 0.82, 1.00
-        ],
-      ).createShader(Rect.fromLTWH(centerX - bandW, 0, bandW * 3.4, size.height));
-    canvas.save();
-    canvas.translate(size.width / 2, size.height / 2);
-    canvas.rotate(0.42); // 斜向
-    canvas.translate(-size.width / 2, -size.height / 2);
-    canvas.drawRect(
-        Rect.fromLTWH(centerX, -size.height * 0.6, bandW * 2.2,
-            size.height * 2.2),
-        paint);
-    canvas.restore();
-  }
+  // ── 断扫光带：v1.8.2 曾加入金色斜向扫描带，整屏规律移动刺眼，v1.8.3 移除 ──
 
   // ── 流星（v1.8.2）────────────────────────────────────
   void _paintMeteors(Canvas canvas, Size size, double t) {
