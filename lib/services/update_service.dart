@@ -114,8 +114,8 @@ class UpdateService {
   /// 手动检查网络失败会抛 [UpdateException]（界面提示），自动检查失败静默返回 null。
   Future<AppUpdateInfo?> check({bool manual = false}) async {
     if (kIsWeb || !Platform.isAndroid) return null;
-    await SharedPreferences.getInstance().setInt(
-        _kLastCheck, DateTime.now().millisecondsSinceEpoch);
+    await (await SharedPreferences.getInstance())
+        .setInt(_kLastCheck, DateTime.now().millisecondsSinceEpoch);
 
     final abi = await _preferredAbi();
     AppUpdateInfo? info;
