@@ -5,7 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/server_node.dart';
 import 'api_config.dart';
-import 'pinned_http.dart';
+import '../security/pinned_http.dart';
 
 /// v1.8.5 AI 智能选线（服务端加权推荐，非门禁）。
 ///
@@ -81,18 +81,20 @@ class AiRouteService {
 
       final order = decoded['order'];
       if (order is! List || order.isEmpty) return null;
-      final ids = order.map((e) {
+      final idsRaw = order.map((e) {
         final i = int.tryParse('$e');
         return i == null ? null : i - 1; // 服务端编号从 1 开始
       }).toList();
       // 校验：必须是 0..(n-1) 的无重复全排列，否则视为不可信
       final n = ranked.length;
       final seen = <int>{};
-      for (final idx in ids) {
+      final ids = <int>[];
+      for (final idx in idsRaw) {
         if (idx == null || idx < 0 || idx >= n || seen.contains(idx)) {
           return null;
         }
         seen.add(idx);
+        ids.add(idx);
       }
       if (ids.length < n) {
         // 服务端可能只回前几名：把未提及的节点按原顺序排在后面
