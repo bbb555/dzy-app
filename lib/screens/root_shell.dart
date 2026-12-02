@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../services/ai_route_service.dart';
 import '../services/diag_log.dart';
 import 'diag_screen.dart';
 import 'dart:io';
@@ -875,9 +876,22 @@ class _RootShellState extends State<RootShell>
   /// 自动选择 / 自动切换都基于全部线路，而不是列表里按地区展示的那几条。
   /// v1.5.15：按「视频优先」开关选择排序口径。
   /// v1.6.3：识别到运营商时，带宽取该运营商在本节点的实测值（识别不到 → 1.6.2 口径）。
-  Future<List<ServerNode>> _rankNodesByLatency(List<ServerNode> nodes) =>
-      LatencyTestService().rankFast(nodes,
-          videoFirst: _videoFirst, carrier: _carrier);
+  /// v1.8.5：本地智能排序完成后，再交给服务端 AI 做一次加权重排（推荐非门禁，超时/失败静默回退）。
+  Future<List<ServerNode>> _rankNodesByLatency(List<ServerNode> nodes) async {
+    final ranked = await LatencyTestService().rankFast(nodes,
+        videoFirst: _videoFirst, carrier: _carrier);
+    if (_autoMode && ranked.length >= 2) {
+      try {
+        final ai = await const AiRouteService()
+            .rerank(ranked, carrier: _carrier, videoFirst: _videoFirst)
+            .timeout(const Duration(seconds: 4), onTimeout: () => null);
+        if (ai != null && ai.length == ranked.length) return ai;
+      } catch (_) {
+        // AI 智能选线失败 → 静默回退本地排序，绝不阻塞连接
+      }
+    }
+    return ranked;
+  }
 
   /// v1.6.3：判定当前网络运营商（缓存 30 分钟，网络切换后失效）。失败保持 null，不打扰用户。
   Future<void> _refreshCarrier({bool force = false}) async {
