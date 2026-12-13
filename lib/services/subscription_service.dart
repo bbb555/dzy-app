@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/server_node.dart';
 import '../security/pinned_http.dart';
 import '../utils/user_agent_utils.dart';
+import '../utils/device_id.dart';
 import 'v2board_api.dart';
 
 /// 订阅服务
@@ -59,7 +60,8 @@ class SubscriptionService {
           for (var i = 0; i < maxRedirects; i++) {
             final request = http.Request('GET', current)
               ..followRedirects = false
-              ..headers.addAll({'User-Agent': 'Flux/1.0', 'Accept': '*/*'});
+              ..headers.addAll({'User-Agent': 'Flux/1.0', 'Accept': '*/*'})
+              ..headers.addAll(await DeviceId.header());
             final streamed = await client.send(request);
             response = await http.Response.fromStream(streamed);
 
@@ -75,7 +77,11 @@ class SubscriptionService {
           }
           response ??= await client.get(
             current,
-            headers: {'User-Agent': UserAgentUtils.userAgent, 'Accept': '*/*'},
+            headers: {
+              'User-Agent': UserAgentUtils.userAgent,
+              'Accept': '*/*',
+              ...await DeviceId.header(),
+            },
           );
 
           if (response.statusCode == 200) {

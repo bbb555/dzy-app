@@ -7,6 +7,7 @@ import '../security/pinned_http.dart';
 import 'api_config.dart';
 import '../models/invite_data.dart';
 import '../utils/user_agent_utils.dart';
+import '../utils/device_id.dart';
 
 class V2BoardApiException implements Exception {
   V2BoardApiException({
@@ -341,6 +342,9 @@ class V2BoardApi {
       'Accept': 'application/json',
       'User-Agent': UserAgentUtils.userAgent,
     };
+    // 设备指纹（服务端「一账号一机」绑定读 X-Device-Id）：登录前后的请求都带，
+    // 取不到时静默跳过，绝不影响请求本身。
+    await DeviceId.applyTo(headers);
     if (!withAuth) return headers;
 
     // 确保缓存最新

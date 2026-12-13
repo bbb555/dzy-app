@@ -211,6 +211,8 @@ class MainActivity : FlutterActivity() {
         carrierChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "carrier" -> queryCarrier(result)
+                // 2026-12-13: 设备指纹（服务端 X-Device-Id / 一账号一机）
+                "androidId" -> replyAndroidId(result)
                 else -> result.notImplemented()
             }
         }
@@ -397,6 +399,20 @@ class MainActivity : FlutterActivity() {
      * 有权限直接读；没权限则弹一次 READ_PHONE_STATE（只弹一次，之后静默返回 null）。
      * 任何异常都收敛成 `success(null)`，让 Dart 侧回退服务端 whoami，绝不 crash。
      */
+    /**
+     * Dart `flux/carrier` → androidId：返回 Settings.Secure.ANDROID_ID（无需权限）。
+     * 任何异常都回 null，Dart 侧退化为持久化 UUID，绝不影响启动与请求。
+     */
+    private fun replyAndroidId(result: MethodChannel.Result) {
+        try {
+            val id = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+            result.success(id)
+        } catch (t: Throwable) {
+            Log.w("MainActivity", "androidId unavailable: ${t.message}")
+            result.success(null)
+        }
+    }
+
     private fun queryCarrier(result: MethodChannel.Result) {
         if (hasPhoneStatePermission()) {
             replyCarrier(result)

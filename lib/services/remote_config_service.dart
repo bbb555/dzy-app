@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/remote_config.dart';
 import '../utils/config_encryption.dart';
 import '../utils/user_agent_utils.dart';
+import '../utils/device_id.dart';
 
 /// 远程配置服务
 /// 负责从 OSS 获取远程配置，实现域名切换、版本更新检测等功能
@@ -342,6 +343,8 @@ class RemoteConfigService {
         'User-Agent': UserAgentUtils.userAgent,
         'Accept': '*/*',
       };
+      // 设备指纹（一账号一机）：配置拉取也带上，便于服务端按设备下发
+      await DeviceId.applyTo(headers);
       // ETag 协商缓存：带上该地址上次返回的 ETag，命中则服务端返回 304 空体
       final etag = await _getStoredEtag(url);
       if (etag != null && etag.isNotEmpty) {
