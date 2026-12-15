@@ -148,6 +148,18 @@ class ServerNode {
     if (grpc != null && _str(grpc['grpc-service-name']) != null) {
       out['serviceName'] = _str(grpc['grpc-service-name']);
     }
+    // 2026-12-13：解析 XHTTP 配置。之前只认 ws-opts/grpc-opts，
+    // xhttp-opts 被忽略，rawConfig 里没有 path/host/mode，
+    // _buildV2rayConfig 发不出 xhttpSettings，XHTTP 节点连不上。
+    final xhttp = _map(c['xhttp-opts']);
+    if (xhttp != null) {
+      final p = _str(xhttp['path']);
+      if (p != null) out['path'] = p;
+      final h = _clashHost(_map(xhttp['headers']));
+      if (h != null) out['host'] = h;
+      final m = _str(xhttp['mode']);
+      if (m != null) out['xhttpMode'] = m;
+    }
     final sni = _str(c['servername']) ?? _str(c['sni']);
     if (sni != null) out['sni'] = sni;
     final fp = _str(c['client-fingerprint']);
@@ -554,6 +566,17 @@ class ServerNode {
         };
       }
 
+      // XHTTP 配置（2026-12-13：之前没有这个分支，network=xhttp 时
+      // 发不出 xhttpSettings，Xray 连不上，节点显示“线路不可用”）
+      if (network == 'xhttp') {
+        streamSettings['xhttpSettings'] = {
+          'path': rawConfig?['path'] ?? '/',
+          if (rawConfig?['host'] != null && rawConfig!['host'].isNotEmpty)
+            'host': rawConfig!['host'],
+          'mode': rawConfig?['xhttpMode'] ?? 'auto',
+        };
+      }
+
       // TLS配置
       if (rawConfig?['tls'] == true || rawConfig?['tls'] == 'tls' || security == 'tls') {
         final sni = (rawConfig?['sni'] as String?)?.isNotEmpty == true
@@ -706,6 +729,16 @@ class ServerNode {
         streamSettings['grpcSettings'] = {
           'serviceName': rawConfig?['serviceName'] ?? rawConfig?['path'] ?? '',
           'multiMode': rawConfig?['multiMode'] == true,
+        };
+      }
+
+      // XHTTP 配置（2026-12-13：之前没有这个分支，network=xhttp 时
+      // 发不出 xhttpSettings，Xray 连不上，节点显示“线路不可用”）
+      if (network == 'xhttp') {
+        streamSettings['xhttpSettings'] = {
+          'path': rawConfig?['path'] ?? '/',
+          if (host != null && host.isNotEmpty) 'host': host,
+          'mode': rawConfig?['xhttpMode'] ?? 'auto',
         };
       }
 
