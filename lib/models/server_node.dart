@@ -125,6 +125,96 @@ class ServerNode {
     return null;
   }
 
+  // 2026-12-27（1.8.7）：Clash xhttp-opts 的 kebab 键 -> xray extra 的 camel 键。
+  // mihomo 订阅形态是 x-padding-* / no-grpc-header / reuse-settings，
+  // xray 核心认的是 xPadding* / noGRPCHeader / xmux，逐项映射透传。
+  static const Map<String, String> _xhttpExtraKeys = {
+    'x-padding-obfs-mode': 'xPaddingObfsMode',
+    'x-padding-method': 'xPaddingMethod',
+    'x-padding-placement': 'xPaddingPlacement',
+    'x-padding-header': 'xPaddingHeader',
+    'x-padding-key': 'xPaddingKey',
+    'x-padding-bytes': 'xPaddingBytes',
+    'no-grpc-header': 'noGRPCHeader',
+    'sc-max-each-post-bytes': 'scMaxEachPostBytes',
+    'sc-min-posts-interval-ms': 'scMinPostsIntervalMs',
+    'sc-max-buffered-posts': 'scMaxBufferedPosts',
+    'sc-stream-up-server-secs': 'scStreamUpServerSecs',
+    'server-max-header-bytes': 'serverMaxHeaderBytes',
+  };
+
+  /// 2026-12-27（1.8.7）：从 Clash xhttp-opts 提取 xray extra。
+  /// 优先 extra 本体（Map 或 JSON 字符串，原样透传），
+  /// 再用 kebab 键补齐 extra 里没有的项；都没有返回 null（走派生兜底）。
+  static Map<String, dynamic>? _xhttpExtraFromClash(Map xhttp) {
+    final extra = <String, dynamic>{};
+    final raw = xhttp['extra'];
+    if (raw is Map) {
+      raw.forEach((k, v) => extra[k.toString()] = v);
+    } else if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          decoded.forEach((k, v) => extra[k.toString()] = v);
+        }
+      } catch (_) {}
+    }
+    _xhttpExtraKeys.forEach((kebab, camel) {
+      if (!extra.containsKey(camel) && xhttp[kebab] != null) {
+        extra[camel] = xhttp[kebab];
+      }
+    });
+    // reuse-settings -> xmux（内层键同样 kebab 转 camel，只转已知项）
+    final reuse = _map(xhttp['reuse-settings']);
+    if (reuse != null && !extra.containsKey('xmux')) {
+      const reuseKeys = {
+        'max-concurrency': 'maxConcurrency',
+        'max-connections': 'maxConnections',
+        'c-max-reuse-times': 'cMaxReuseTimes',
+        'h-max-request-times': 'hMaxRequestTimes',
+        'h-max-reusable-secs': 'hMaxReusableSecs',
+        'h-keep-alive-period': 'hKeepAlivePeriod',
+      };
+      final xmux = <String, dynamic>{};
+      reuse.forEach((k, v) {
+        xmux[reuseKeys[k.toString()] ?? k.toString()] = v;
+      });
+      if (xmux.isNotEmpty) extra['xmux'] = xmux;
+    }
+    return extra.isEmpty ? null : extra;
+  }
+
+  /// 2026-12-27（1.8.7）：本节点要发给 xray 核心的 XHTTP extra。
+  /// 订阅下发的优先（rawConfig['xhttpExtra']，Map 或 JSON 字符串都认）；
+  /// 没下发时按 edgetunnel 原生形态从 UUID 派生
+  /// （xPaddingHeader=uuid[1:7]、xPaddingKey='_'+uuid[25:31]，
+  /// 与 2026-12-27 试点 stream-one+原生 extra 实测通的形态一致，
+  /// changelog 401），订阅补 extra 之前装上新版也能通。
+  /// UUID 不够长（非标准凭据）返回 null，不硬凑。
+  Map<String, dynamic>? _xhttpExtra() {
+    final raw = rawConfig?['xhttpExtra'] ?? rawConfig?['extra'];
+    if (raw is Map && raw.isNotEmpty) {
+      return raw.map((k, v) => MapEntry(k.toString(), v));
+    }
+    if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map && decoded.isNotEmpty) {
+          return decoded.map((k, v) => MapEntry(k.toString(), v));
+        }
+      } catch (_) {}
+    }
+    final id = uuid ?? '';
+    if (id.length < 31) return null;
+    return {
+      'xPaddingObfsMode': true,
+      'xPaddingMethod': 'tokenish',
+      'xPaddingPlacement': 'queryInHeader',
+      'xPaddingHeader': id.substring(1, 7),
+      'xPaddingKey': '_${id.substring(25, 31)}',
+    };
+  }
+
   /// 把 Clash 的 ws-opts / grpc-opts / tls 等字段映射为 Xray 构建器读取的链接风格字段
   static Map<String, dynamic> _clashTransport(Map<String, dynamic> c) {
     final out = <String, dynamic>{};
@@ -155,10 +245,17 @@ class ServerNode {
     if (xhttp != null) {
       final p = _str(xhttp['path']);
       if (p != null) out['path'] = p;
-      final h = _clashHost(_map(xhttp['headers']));
+      // 2026-12-27：host 也可能是 xhttp-opts.host 直写，不只在 headers 里
+      final h = _str(xhttp['host']) ?? _clashHost(_map(xhttp['headers']));
       if (h != null) out['host'] = h;
       final m = _str(xhttp['mode']);
       if (m != null) out['xhttpMode'] = m;
+      // 2026-12-27（1.8.7）：透传 XHTTP extra。之前 extra 被丢弃，
+      // xray 核心拿不到 obfs padding 等原生参数，stream-one 无 extra
+      // 实测挂死（changelog 401）。订阅下发的 extra 优先原样透传，
+      // 服务端以后改参数不用再发版。
+      final extra = _xhttpExtraFromClash(xhttp);
+      if (extra != null) out['xhttpExtra'] = extra;
     }
     final sni = _str(c['servername']) ?? _str(c['sni']);
     if (sni != null) out['sni'] = sni;
@@ -179,6 +276,8 @@ class ServerNode {
     if (n != null && n != 'tcp') return n == 'http' ? 'tcp' : n;
     if (c['ws-opts'] != null || c['ws-path'] != null) return 'ws';
     if (c['grpc-opts'] != null) return 'grpc';
+    // 2026-12-27（1.8.7）：同 ws/grpc，只有 xhttp-opts 时也认 xhttp
+    if (c['xhttp-opts'] != null) return 'xhttp';
     return 'tcp';
   }
 
@@ -474,6 +573,12 @@ class ServerNode {
           if (host != null && host.isNotEmpty) 'host': host,
           if (path != null && path.isNotEmpty) 'path': path,
           if (alpn != null && alpn.isNotEmpty) 'alpn': alpn,
+          // 2026-12-27（1.8.7）：VLESS URI 的 mode/extra 之前被丢弃，
+          // 原生链接 type=xhttp&mode=stream-one&extra={...} 进 App 就残了。
+          // mode 存 xhttpMode、extra 存 xhttpExtra（JSON 字符串，
+          // _xhttpExtra 构建时解码），与 Clash 路径同口径。
+          if ((query['mode'] ?? '').isNotEmpty) 'xhttpMode': query['mode'],
+          if ((query['extra'] ?? '').isNotEmpty) 'xhttpExtra': query['extra'],
         },
       );
     } catch (e) {
@@ -569,11 +674,15 @@ class ServerNode {
       // XHTTP 配置（2026-12-13：之前没有这个分支，network=xhttp 时
       // 发不出 xhttpSettings，Xray 连不上，节点显示“线路不可用”）
       if (network == 'xhttp') {
+        // 2026-12-27（1.8.7）：带 extra（订阅透传优先、UUID 派生兜底），
+        // 无 extra 的 stream-one 实测挂死，见 _xhttpExtra 注释
+        final xhttpExtra = _xhttpExtra();
         streamSettings['xhttpSettings'] = {
           'path': rawConfig?['path'] ?? '/',
           if (rawConfig?['host'] != null && rawConfig!['host'].isNotEmpty)
             'host': rawConfig!['host'],
           'mode': rawConfig?['xhttpMode'] ?? 'auto',
+          if (xhttpExtra != null) 'extra': xhttpExtra,
         };
       }
 
@@ -735,10 +844,14 @@ class ServerNode {
       // XHTTP 配置（2026-12-13：之前没有这个分支，network=xhttp 时
       // 发不出 xhttpSettings，Xray 连不上，节点显示“线路不可用”）
       if (network == 'xhttp') {
+        // 2026-12-27（1.8.7）：带 extra（订阅透传优先、UUID 派生兜底），
+        // 无 extra 的 stream-one 实测挂死，见 _xhttpExtra 注释
+        final xhttpExtra = _xhttpExtra();
         streamSettings['xhttpSettings'] = {
           'path': rawConfig?['path'] ?? '/',
           if (host != null && host.isNotEmpty) 'host': host,
           'mode': rawConfig?['xhttpMode'] ?? 'auto',
+          if (xhttpExtra != null) 'extra': xhttpExtra,
         };
       }
 
